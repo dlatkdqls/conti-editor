@@ -269,6 +269,8 @@ export interface Project {
   vclips: VideoClip[]; // 컷 그림 위에 겹치는 동영상
   vtracks: number; // 영상 트랙 수 (번호가 클수록 위에 겹친다)
   chars?: CharRef[]; // 캐릭터 기준 그림
+  /** 타임라인 전체 길이(초). 0·없음 = 자동(그림·영상·사운드 중 가장 늦게 끝나는 곳). 그림보다 짧게는 안 된다 */
+  duration?: number;
 }
 
 /** 영상 클립: 화면 안 위치는 가운데(x,y)와 폭(w) 비율(0~1), 높이는 영상 비율대로 */

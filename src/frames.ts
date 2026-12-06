@@ -124,6 +124,27 @@ export async function paintAt(g: CanvasRenderingContext2D, W: number, H: number,
   const c = cuts[i];
   const tt = t - starts[i];
   const d = durOf(c);
+  // 그림이 끝난 뒤(사운드·영상만 남은 곳)는 검정 바탕
+  if (tt > d + 1e-6) {
+    g.globalAlpha = 1;
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, W, H);
+    if (ov) {
+      const act = ov.vclips.filter((k) => t >= k.start && t < k.start + k.len).sort((a, b) => a.track - b.track);
+      ov.pool.pauseExcept(new Set(act.map((k) => k.id)));
+      const ar = c.w / c.h;
+      const rw = Math.min(W, H * ar), rh = rw / ar, rx = (W - rw) / 2, ry = (H - rh) / 2;
+      for (const k of act) {
+        const el = await ov.pool.frame(k, k.offset + (t - k.start), ov.mode, ov.sound);
+        if (!el || !el.videoWidth) continue;
+        const w = k.w * rw, h = (w * el.videoHeight) / el.videoWidth;
+        g.globalAlpha = Math.max(0, Math.min(1, k.opacity ?? 1));
+        g.drawImage(el, rx + k.x * rw - w / 2, ry + k.y * rh - h / 2, w, h);
+        g.globalAlpha = 1;
+      }
+    }
+    return i;
+  }
   const s = transState(cuts, i, tt);
   const im = await cache.get(c, tt);
   const pim = s.prev ? await cache.get(s.prev, durOf(s.prev)) : null;

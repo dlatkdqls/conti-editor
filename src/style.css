@@ -14,7 +14,7 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
 body { display: flex; flex-direction: column; -webkit-user-select: none; user-select: none; overscroll-behavior: none; }
 input, textarea, select, button { font: inherit; color: inherit; }
-textarea, input:not([type]), input[type="number"] { -webkit-user-select: text; user-select: text; }
+textarea, input:not([type]), input[type="number"], input[type="text"] { -webkit-user-select: text; user-select: text; }
 button, select {
   background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
   padding: 7px 11px; min-height: 38px; cursor: pointer; white-space: nowrap; touch-action: manipulation;
@@ -25,7 +25,7 @@ button.accent { background: var(--accent); border-color: var(--accent); color: #
 button.icon { min-width: 40px; font-size: 18px; padding: 4px 8px; }
 button.mini { min-height: 30px; padding: 3px 8px; font-size: 13px; }
 button:disabled { opacity: .4; }
-input:not([type]), input[type="number"], textarea {
+input:not([type]), input[type="number"], input[type="text"], textarea {
   background: #1b1b1e; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px;
 }
 textarea { resize: vertical; width: 100%; }
@@ -103,6 +103,7 @@ input[type="range"] { accent-color: var(--accent); }
 .bgmname { max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tlScroll { flex: 1; overflow-x: auto; overflow-y: hidden; touch-action: none; }
 #tlInner { position: relative; min-width: 100%; padding-right: 60px; }
+#tlEndMk { position: absolute; top: 0; bottom: 0; right: 0; background: rgba(0,0,0,.35); border-left: 2px dashed #ff9f0a; pointer-events: none; z-index: 4; }
 #tlRuler { position: relative; height: 20px; cursor: ew-resize; touch-action: none; background: #ffffff08; border-bottom: 1px solid var(--line); }
 #tlRuler .tk { position: absolute; top: 10px; bottom: 0; width: 1px; background: #ffffff40; }
 #tlRuler .tk.big { top: 4px; background: #ffffff80; }

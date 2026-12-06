@@ -306,6 +306,8 @@
       <button id="tlMulti" class="mini" title="여러 개 고르기 (PC: Shift·Ctrl+클릭, 빈 곳을 끌어 상자로)">☑ 여러 개</button>
       <span id="tlSelInfo" class="small dim"></span>
       <span id="tlTime" class="tltime">0:00+00</span>
+      <label class="small row" title="타임라인 전체 길이. 비우면 자동(그림·영상·사운드 중 가장 늦게 끝나는 곳). 예: 30  /  30.5  /  0:30+12  /  732f"><span>전체 길이</span><input id="tlDur" type="text" placeholder="자동" style="width:6.5em" /></label>
+      <label class="small row" title="← → 방향키로 재생 막대를 1프레임씩, Shift+방향키로 이 칸만큼 움직입니다"><span>Shift ←→</span><input id="tlStepN" type="number" min="1" max="999" style="width:3.6em" /><span>f</span></label>
       <button id="tlEdit" class="mini" title="미리보기를 닫고 재생 막대가 있는 컷을 편집" hidden>✎ 편집으로</button>
       <span id="tlInfo" class="dim small"></span>
       <span id="vcPanel" class="row small" hidden>
@@ -344,6 +346,7 @@
           <div class="tltrack tladd"></div>
           <div id="tlBgm" class="tltrack"></div>
           <div id="tlHead"><div class="knob"></div></div>
+          <div id="tlEndMk" title="전체 길이 끝"></div>
         </div>
       </div>
     </div>

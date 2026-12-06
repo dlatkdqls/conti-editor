@@ -82,7 +82,7 @@ export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
       format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, fps: p.fps, currentCutId: p.currentCutId,
       bgm: ref('project.bgm', p.bgm), bgmName: p.bgmName, bgmVol: p.bgmVol, mute: p.mute, atracks: p.atracks,
       clips: (p.clips || []).map((k) => ({ id: k.id, blob: ref('clip.' + k.id, k.blob), name: k.name, start: k.start, track: k.track, offset: k.offset, len: k.len, vol: k.vol })),
-      vtracks: p.vtracks, tnames: p.tnames || {},
+      vtracks: p.vtracks, tnames: p.tnames || {}, duration: p.duration || 0,
       chars: (p.chars || []).map((x) => ({ id: x.id, name: x.name, blob: ref('char.' + x.id, x.blob) })),
       vclips: (p.vclips || []).map((k) => ({ ...k, blob: ref(tkKey.get(k.blob) || 'vclip.' + k.id, k.blob) })),
       cuts,
@@ -135,6 +135,7 @@ export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Pro
     vclips: (j.vclips || []).map((k: any) => ({ ...k, blob: k.blob ? getBlob(k.blob) : null })).filter((k: any) => k.blob),
     vtracks: Math.max(1, j.vtracks || 1),
     tnames: j.tnames && typeof j.tnames === 'object' ? j.tnames : {},
+    duration: Math.max(0, +j.duration || 0),
     chars: (Array.isArray(j.chars) ? j.chars : []).map((x: any) => ({ ...x, blob: x.blob ? getBlob(x.blob) : null })).filter((x: any) => x.blob),
   };
   relabel(p);
