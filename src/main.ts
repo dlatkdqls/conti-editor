@@ -2840,6 +2840,17 @@ function headEdges(): number[] {
   if ((project.duration || 0) > 0) out.push(project.duration!);
   return out;
 }
+/** ↑ ↓ : 앞·뒤의 컷·영상·사운드 시작·끝(인·아웃 포함)으로 건너뛰기 */
+function jumpEdge(dir: -1 | 1) {
+  if (tlp.playing) tlPause();
+  // 프레임 단위로 묶는다 (1프레임 안쪽으로 붙은 자리는 하나로, 바로 옆 프레임 자리도 하나로)
+  const fps = fpsOf();
+  const fs = [...new Set(headEdges().map((x) => Math.round(x * fps)))].sort((a, b) => a - b).filter((f, i, a) => i === 0 || f - a[i - 1] > 1);
+  const cur = Math.round(tlp.t * fps);
+  const to = dir > 0 ? fs.find((f) => f > cur + 1) : [...fs].reverse().find((f) => f < cur - 1);
+  if (to === undefined) { toast(dir > 0 ? '뒤에 더 건너뛸 자리가 없습니다' : '맨 앞입니다', 1000); return; }
+  tlSeek(to / fps);
+}
 function headSnap(t: number): number {
   const head = $('tlHead');
   if (!magnetOn) { head.classList.remove('snap'); return t; }
@@ -3796,6 +3807,7 @@ window.addEventListener('keydown', (e) => {
   else if ((k === 'delete' || k === 'backspace') && selClip && !tl.hidden && !editor.selText) deleteClip(selClip);
   else if (k === 'delete' || k === 'backspace') editor.deleteSelectedText();
   else if (k === '[' || k === ']') { sizeIn.value = String(+sizeIn.value + (k === ']' ? 2 : -2)); sizeIn.dispatchEvent(new Event('input')); }
+  else if ((k === 'arrowup' || k === 'arrowdown') && !tl.hidden) { e.preventDefault(); jumpEdge(k === 'arrowup' ? -1 : 1); }
   else if ((k === 'home' || k === 'end') && !tl.hidden) { e.preventDefault(); $(k === 'home' ? 'tlStart' : 'tlEndBtn').click(); }
   else if ((k === 'arrowleft' || k === 'arrowright') && !tl.hidden) { e.preventDefault(); stepHead(k === 'arrowleft' ? -1 : 1, e.shiftKey); }
   else if (k === 'arrowdown' || k === 'arrowup' || k === 'pagedown' || k === 'pageup') {
