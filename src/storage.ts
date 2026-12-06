@@ -51,7 +51,7 @@ export async function flushProject(p: Project): Promise<void> {
 /* ---------------- 직렬화 ---------------- */
 interface BlobRef { key: string; blob: Blob }
 
-function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
+export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
   const blobs: BlobRef[] = [];
   const ref = (key: string, b: Blob | null) => {
     if (!b) return null;
@@ -92,7 +92,7 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function deserialize(j: any, getBlob0: (key: string) => Blob | null): Project {
+export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Project {
   // 같은 키는 같은 Blob (판 영상과 화면에 깐 클립이 한 파일을 함께 쓴다)
   const bc = new Map<string, Blob | null>();
   const getBlob = (k: string) => { if (!bc.has(k)) bc.set(k, getBlob0(k)); return bc.get(k)!; };

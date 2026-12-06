@@ -13,6 +13,7 @@ import { baseName, exportAiPack, exportPdf, exportPdfTable, exportPngs, exportRe
 import { parseScript, voiceNo, type ScriptLine } from './script';
 import { detectBoxes, gridBoxes, defaultOn, type Box } from './sheet';
 import type { SheetPage } from './retake';
+import { DriveSync, type SyncState } from './drive';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -250,6 +251,7 @@ async function saveNow() {
   saving = st.autosave(project).catch((e) => { console.error(e); toast('자동 저장 실패: ' + e.message, 5000); });
   await saving;
   saving = null;
+  afterSaveSync();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 window.addEventListener('pagehide', () => { saveNow(); });
@@ -4553,3 +4555,68 @@ interface PenPreset {
     toast(`★ '${name}' 저장`);
   });
 }
+
+/* ================= ☁ 구글 드라이브 이어하기 ================= */
+let lastInput = Date.now();
+for (const ev of ['pointerdown', 'pointermove', 'keydown']) window.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
+const sync = new DriveSync({
+  clientId: () => localStorage.getItem('gClientId') || '',
+  getProject: () => project,
+  applyProject: async (p) => {
+    const cur = project.currentCutId;
+    await setProject(p);
+    if (cur && p.cuts.some((c) => c.id === cur)) { project.currentCutId = ''; await selectCut(cur); }
+    await st.autosave(project);
+  },
+  onState: (s) => renderSync(s),
+});
+function renderSync(s: SyncState = sync.state) {
+  const b = $('btnSync');
+  b.textContent = s.busy ? '☁…' : !s.linked ? '☁' : !s.connected ? '☁⚠' : s.remoteNewer ? '☁⬇' : '☁✓';
+  b.classList.toggle('on', s.connected);
+  b.title = !s.linked ? '구글 드라이브 이어하기 (PC ↔ 탭) — 설정' : !s.connected ? '구글 연결이 끝났습니다 — 눌러서 다시 연결' : s.remoteNewer ? '다른 기기에서 바꾼 것이 있습니다 — 눌러서 받기' : `맞춤 ${s.last ? new Date(s.last).toLocaleTimeString() : ''} — 눌러서 지금 맞추기`;
+  $('syState').textContent = `${s.connected ? '🟢 연결됨' : s.linked ? '🟡 다시 연결 필요' : '⚪ 연결 안 됨'}${s.last ? ' · 마지막 맞춤 ' + new Date(s.last).toLocaleString() : ''}${s.msg ? ' · ' + s.msg : ''}`;
+}
+async function syncNow(pull = true) {
+  try {
+    if (!sync.ok) await sync.connect();
+    await saveNowNoSync();
+    await sync.sync(pull);
+    if (sync.state.msg) toast('☁ ' + sync.state.msg, 2500);
+  } catch (e) { toast('☁ ' + (e as Error).message, 5000); }
+}
+async function saveNowNoSync() { syncHold = true; try { await saveNow(); } finally { syncHold = false; } }
+let syncHold = false, syncT = 0;
+function afterSaveSync() {
+  if (syncHold || localStorage.getItem('syncAuto') === '0' || !sync.ok) return;
+  clearTimeout(syncT);
+  syncT = window.setTimeout(() => { sync.sync(Date.now() - lastInput > 30_000).catch(() => {}); }, 15_000);
+}
+// 1분마다 다른 기기 변경 확인 · 30초 넘게 손대지 않았으면 받아 온다
+setInterval(async () => {
+  if (document.visibilityState !== 'visible' || localStorage.getItem('syncAuto') === '0' || !sync.ok) return;
+  try {
+    if (await sync.peek() && Date.now() - lastInput > 30_000) { await sync.sync(true); toast('☁ 다른 기기에서 바꾼 것을 받았습니다', 2500); }
+  } catch { /* 표시만 */ }
+}, 60_000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && sync.ok) sync.peek().catch(() => {}); });
+const dlgSync = $<HTMLDialogElement>('dlgSync');
+function openSync() {
+  $<HTMLInputElement>('syClient').value = localStorage.getItem('gClientId') || '';
+  $<HTMLInputElement>('syAuto').checked = localStorage.getItem('syncAuto') !== '0';
+  $('syOrigin').textContent = location.origin;
+  renderSync();
+  dlgSync.showModal();
+}
+$('mnSync').addEventListener('click', () => { dlgMenu.close(); openSync(); });
+$('btnSync').addEventListener('click', () => { if (!sync.state.linked || !localStorage.getItem('gClientId')) openSync(); else void syncNow(true); });
+$('syClose').addEventListener('click', () => dlgSync.close());
+$<HTMLInputElement>('syClient').addEventListener('change', (e) => localStorage.setItem('gClientId', (e.target as HTMLInputElement).value.trim()));
+$<HTMLInputElement>('syAuto').addEventListener('change', (e) => localStorage.setItem('syncAuto', (e.target as HTMLInputElement).checked ? '1' : '0'));
+$('syConnect').addEventListener('click', async () => {
+  localStorage.setItem('gClientId', $<HTMLInputElement>('syClient').value.trim());
+  try { await sync.connect(); toast('☁ 구글 드라이브에 연결했습니다'); await syncNow(true); } catch (e) { toast('☁ ' + (e as Error).message, 5000); }
+});
+$('syNow').addEventListener('click', () => void syncNow(true));
+$('syOff').addEventListener('click', () => { sync.disconnect(); });
+renderSync();
