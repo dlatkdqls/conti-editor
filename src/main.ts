@@ -44,6 +44,43 @@ async function guard<T>(text: string, fn: () => Promise<T>): Promise<T | undefin
 }
 const current = (): Cut | null => project.cuts.find((c) => c.id === project.currentCutId) || null;
 
+/* ================= 저장 안 한 변경 확인 ================= */
+/** 프로젝트 내용을 짧게 요약한 서명. 파일로 저장·열기 직후의 서명과 다르면 "저장 안 한 변경"이 있다 */
+function projectSig(p: Project): string {
+  return JSON.stringify([p.name, p.cuts.map((c) => [
+    c.id, c.no, c.memo, c.dialogue, c.duration, c.modified, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.baseVisible,
+    c.layers.map((l) => [l.id, l.visible, l.opacity, l.kind === 'draw' ? [l.blob?.size ?? 0, l.rev !== l.savedRev]
+      : l.kind === 'image' ? [l.x, l.y, l.w, l.h, l.rot] : l.items]),
+  ])]);
+}
+async function markSaved() {
+  await st.flushProject(project);
+  localStorage.setItem('savedSig', projectSig(project));
+}
+async function hasUnsaved(): Promise<boolean> {
+  if (!project.cuts.length) return false;
+  await st.flushProject(project);
+  return localStorage.getItem('savedSig') !== projectSig(project);
+}
+/** 지금 작업을 바꾸기 전에 묻는다. 계속해도 되면 true */
+async function confirmLeave(): Promise<boolean> {
+  editor.commitTextEdit();
+  if (!(await hasUnsaved())) return true;
+  const dlg = $<HTMLDialogElement>('dlgAsk');
+  $('askText').textContent = `${baseName(project)} (${project.cuts.length}컷)에 저장하지 않은 변경이 있습니다.`;
+  const ans = await new Promise<'save' | 'discard' | 'cancel'>((res) => {
+    const done = (v: 'save' | 'discard' | 'cancel') => { dlg.close(); res(v); };
+    $('askSave').onclick = () => done('save');
+    $('askDiscard').onclick = () => done('discard');
+    $('askCancel').onclick = () => done('cancel');
+    dlg.oncancel = () => res('cancel');
+    dlg.showModal();
+  });
+  if (ans === 'cancel') return false;
+  if (ans === 'discard') return true;
+  return saveProjectFile(false);
+}
+
 /* ================= 자동 저장 ================= */
 let saveTimer = 0;
 let saving: Promise<void> | null = null;
@@ -417,7 +454,20 @@ projName.addEventListener('change', () => {
 
 /* ================= 불러오기 ================= */
 const dlgImport = $<HTMLDialogElement>('dlgImport');
-$('btnImport').addEventListener('click', () => dlgImport.showModal());
+$('btnImport').addEventListener('click', () => {
+  $<HTMLInputElement>('impNew').checked = false;
+  $('impNewWrap').hidden = !project.cuts.length;
+  dlgImport.showModal();
+});
+/** "새 작업으로 불러오기"를 골랐으면 저장 여부를 묻고 빈 프로젝트로 바꾼다 */
+async function startFreshIfAsked(): Promise<boolean> {
+  if (!$<HTMLInputElement>('impNew').checked || !project.cuts.length) return true;
+  if (!(await confirmLeave())) return false;
+  await st.clearAutosave();
+  await setProject(newProject());
+  localStorage.removeItem('savedSig');
+  return true;
+}
 $('impClose').addEventListener('click', () => dlgImport.close());
 const impTarget = () => (document.querySelector('input[name="impTarget"]:checked') as HTMLInputElement).value as 'base' | 'ref';
 
@@ -430,6 +480,7 @@ $('impFolder').addEventListener('click', async () => {
   const dir = await st.pickDir('conti-import', 'read');
   if (!dir) return;
   dlgImport.close();
+  if (!(await startFreshIfAsked())) return;
   await guard('폴더 읽는 중…', async () => importFiles(await st.readDirFiles(dir), impTarget()));
 });
 $('impFiles').addEventListener('click', () => $('fileImages').click());
@@ -439,6 +490,7 @@ $<HTMLInputElement>('fileImages').addEventListener('change', async (e) => {
   inp.value = '';
   if (!files.length) return;
   dlgImport.close();
+  if (!(await startFreshIfAsked())) return;
   await guard('이미지 불러오는 중…', () => importFiles(files, impTarget()));
 });
 $('impProject').addEventListener('click', () => $('fileProject').click());
@@ -448,13 +500,14 @@ $<HTMLInputElement>('fileProject').addEventListener('change', async (e) => {
   inp.value = '';
   if (!f) return;
   dlgImport.close();
-  if (project.cuts.length && !confirm('지금 작업을 닫고 이 프로젝트 파일을 열까요?\n(지금 작업은 먼저 💾 저장해 두세요)')) return;
+  if (!(await confirmLeave())) return;
   await guard('프로젝트 여는 중…', async () => {
     const p = await st.projectFromFile(f);
     await setProject(p);
     for (const c of project.cuts) if (!c.thumbUrl) await makeThumb(c);
     renderCuts();
     await saveNow();
+    await markSaved();
     toast(`${f.name} 을(를) 열었습니다 (${p.cuts.length}컷)`);
   });
 });
@@ -614,18 +667,22 @@ window.addEventListener('paste', (e) => {
 
 /* ================= 저장 ================= */
 const writtenThisSession = new Set<string>();
-async function saveProjectFile(bump: boolean) {
+async function saveProjectFile(bump: boolean): Promise<boolean> {
   if (!st.hasFsAccess()) {
-    await saveNow();
-    if (bump) { project.version++; renderProjectHead(); }
-    const f = await st.projectToFile(project);
-    st.download(f, `${baseName(project)}.ddsb`);
-    toast(`탭 안에 자동 저장됨 + ${baseName(project)}.ddsb 내려받기`);
-    return;
+    const ok = await guard('저장 중…', async () => {
+      await saveNow();
+      if (bump) { project.version++; renderProjectHead(); }
+      const f = await st.projectToFile(project);
+      st.download(f, `${baseName(project)}.ddsb`);
+      await markSaved();
+      return true;
+    });
+    if (ok) toast(`${baseName(project)}.ddsb 을(를) 내려받았습니다 (다운로드 폴더)`);
+    return !!ok;
   }
   const dir = await st.getSaveDir(true);
-  if (!dir) return;
-  await guard('저장 중…', async () => {
+  if (!dir) return false;
+  return !!(await guard('저장 중…', async () => {
     const names = await st.listNames(dir);
     const re = new RegExp('^' + project.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '_V(\\d+)\\.ddsb$', 'i');
     const maxV = names.reduce((m, n) => { const r = n.match(re); return r ? Math.max(m, +r[1]) : m; }, 0);
@@ -645,8 +702,10 @@ async function saveProjectFile(bump: boolean) {
     writtenThisSession.add(name);
     renderProjectHead();
     await saveNow();
+    await markSaved();
     toast(`저장했습니다: ${dir.name}\\${name}`);
-  });
+    return true;
+  }));
 }
 $('btnSave').addEventListener('click', () => saveProjectFile(false));
 
@@ -768,25 +827,24 @@ $('mnClearMarks').addEventListener('click', () => {
 });
 /* ---- 새로 만들기 (빈 장면) ---- */
 const dlgNew = $<HTMLDialogElement>('dlgNew');
-function openNew() {
+async function openNew() {
   dlgMenu.close();
   const has = project.cuts.length > 0;
   $<HTMLInputElement>('newName').value = has ? 'NEW_STB' : project.name;
-  $('newWarn').hidden = !has;
-  $('newSaveGo').hidden = !has;
   dlgNew.showModal();
 }
-async function doNew(saveFirst: boolean) {
+async function doNew() {
   const name = $<HTMLInputElement>('newName').value.trim().replace(/[\\/:*?"<>|\s]+/g, '_') || 'CONTI_STB';
   const [w, h] = radio('newSize').split('x').map(Number);
   const n = Math.max(1, Math.min(200, Math.round(+$<HTMLInputElement>('newCount').value || 1)));
   dlgNew.close();
-  if (saveFirst) await saveProjectFile(false);
+  if (!(await confirmLeave())) return;
   await st.clearAutosave();
   const p = newBlankProject(name, w, h, n);
   for (const c of p.cuts) await makeThumb(c);
   await setProject(p);
   await saveNow();
+  await markSaved();
   toast(`새로 만들었습니다: ${name} (${n}컷, ${w}×${h})`);
 }
 $('mnNew').addEventListener('click', openNew);
@@ -794,8 +852,7 @@ $('btnNew').addEventListener('click', openNew);
 $('emptyNew').addEventListener('click', openNew);
 $('emptyImport').addEventListener('click', () => $('btnImport').click());
 $('newCancel').addEventListener('click', () => dlgNew.close());
-$('newGo').addEventListener('click', () => doNew(false));
-$('newSaveGo').addEventListener('click', () => doNew(true));
+$('newGo').addEventListener('click', () => doNew());
 $('mnFit').addEventListener('click', () => { dlgMenu.close(); editor.fit(); });
 
 /* ================= 단축키 ================= */
