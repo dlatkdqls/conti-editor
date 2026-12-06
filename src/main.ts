@@ -1786,7 +1786,9 @@ function renderAudioTracks(start: Map<Cut, number>) {
     const cv = document.createElement('canvas');
     d.appendChild(cv);
     d.insertAdjacentHTML('beforeend', `<span class="nm">🔊 ${c.soundName.replace(/[<>&]/g, '')}</span>`);
-    d.addEventListener('click', () => { tlExit(false); selectCut(c.id); });
+    d.title += ' — 끌면 컷에서 떼어 따로 된 사운드 클립으로 옮깁니다';
+    d.addEventListener('click', () => { if (d.dataset.dragged) { delete d.dataset.dragged; return; } tlExit(false); selectCut(c.id); });
+    setupCutSoundDrag(d, c, x / tlPx);
     snd.appendChild(d);
     // 컷보다 긴 소리는 잘리는 부분을 어둡게
     drawWave(cv, c.sound, tlPx, '#7be08b').then((len) => {
@@ -1809,6 +1811,68 @@ function renderAudioTracks(start: Map<Cut, number>) {
     bg.appendChild(d);
     drawWave(cv, project.bgm, tlPx, '#8fc3ff').catch(() => {});
   }
+}
+/** 컷 사운드를 끌면: 컷에서 떼어 사운드 트랙의 따로 된 클립으로 (놓은 자리에). 손가락은 꾹 누른 뒤 끌기 */
+function setupCutSoundDrag(d: HTMLElement, c: Cut, st0: number) {
+  let sx = 0, sy = 0, down = false, moving = false, armed = false, lp = 0, pid = -1;
+  let pan: ((ev: PointerEvent) => void) | null = null, panning = false;
+  d.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    sx = e.clientX; sy = e.clientY; down = true; moving = false; panning = false; pid = e.pointerId;
+    armed = e.pointerType !== 'touch';
+    try { d.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+    if (!armed) {
+      pan = tlPanStart(e);
+      lp = window.setTimeout(() => { if (down && !panning) { armed = true; d.classList.add('armed'); navigator.vibrate?.(15); } }, LONG_MS);
+    }
+  });
+  d.addEventListener('pointermove', (e) => {
+    if (!down || e.pointerId !== pid) return;
+    if (!armed) {
+      if (!panning && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) { panning = true; clearTimeout(lp); }
+      if (panning) pan?.(e);
+      return;
+    }
+    if (!moving && Math.abs(e.clientX - sx) < 5) return;
+    moving = true;
+    d.style.left = Math.max(0, st0 * tlPx + (e.clientX - sx)) + 'px';
+    d.style.opacity = '0.75';
+  });
+  const up = async (e: PointerEvent) => {
+    if (!down || e.pointerId !== pid) return;
+    down = false;
+    clearTimeout(lp);
+    d.classList.remove('armed');
+    if (!moving) return;
+    d.dataset.dragged = '1';
+    const raw = Math.max(0, st0 + (e.clientX - sx) / tlPx);
+    await detachCutSound(c, raw);
+  };
+  d.addEventListener('pointerup', up);
+  d.addEventListener('pointercancel', (e) => { if (e.pointerId === pid) { down = false; clearTimeout(lp); d.classList.remove('armed'); audioKey = ''; layoutTimeline(); } });
+}
+async function detachCutSound(c: Cut, raw: number) {
+  if (!c.sound) return;
+  const blob = c.sound, name = c.soundName || '컷 사운드';
+  const full = await audioDuration(blob).catch(() => 0);
+  // 지금 들리던 만큼(컷 길이까지)만, 소리가 더 짧으면 소리 길이
+  const len = round3(Math.max(1 / fpsOf(), Math.min(full || durOf(c), durOf(c))));
+  const b = psnap();
+  clipDur.set(blob, full || len);
+  const start = Math.max(0, round3(snapStart(raw, len, new Set())));
+  const nk: AudioClip = { id: uid(), blob, name: `${name} (${c.tag || c.no})`, start, track: freeTrack('a', start, start + len), offset: 0, len, vol: 1 };
+  project.clips = [...(project.clips || []), nk];
+  c.sound = null;
+  c.soundName = '';
+  precord(b, '컷 사운드 떼기');
+  selClip = nk.id;
+  audioKey = '';
+  layoutTimeline();
+  fillCutInfo();
+  renderCuts();
+  scheduleSave();
+  toast('🔊 컷 사운드를 컷에서 떼어 사운드 트랙의 클립으로 옮겼습니다. 이제 자유롭게 옮기고 자를 수 있어요. (되돌리기: Ctrl+Z)', 4500);
 }
 /** 타임라인의 🎥 시작·끝 표시를 끌어 카메라 타이밍 바꾸기 */
 function setupCamKeyDrag(m: HTMLElement, c: Cut, key: 'ta' | 'tb') {
