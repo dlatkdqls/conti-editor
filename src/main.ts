@@ -1335,8 +1335,8 @@ renderGuide();
 
 /* ---- 타임라인 ---- */
 const tl = $('timeline');
-// 타임라인을 길게 누르면 뜨는 브라우저 메뉴(복사·이미지 저장 등)를 막는다 (글자 칸은 그대로)
-tl.addEventListener('contextmenu', (e) => {
+// 어디든 길게 누르면 뜨는 브라우저 메뉴(복사·이미지 저장 등)를 막는다 (글자 칸은 그대로, 앱 자체 메뉴는 각자 띄운다)
+document.addEventListener('contextmenu', (e) => {
   const t = e.target as HTMLElement;
   if (t.closest('input:not([type="range"]), textarea, select')) return;
   e.preventDefault();

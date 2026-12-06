@@ -324,7 +324,8 @@ body.narrow #cutlist { max-width: min(220px, 40vw); }
 /* 타임라인: 손가락 스크롤은 직접 처리 (S펜 끌기·꾹 눌러 끌기) */
 .tlb, .tlclip { touch-action: none; }
 /* 길게 눌러도 브라우저 메뉴(복사·이미지 저장 등)가 뜨지 않게 */
-#timeline, #timeline * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-#timeline img, #timeline canvas { -webkit-user-drag: none; }
+body, body * { -webkit-touch-callout: none; }
+img, canvas { -webkit-user-drag: none; }
 #timeline input:not([type="range"]) { -webkit-user-select: text; user-select: text; }
+input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="radio"]), textarea { -webkit-touch-callout: default; }
 .tlb.armed, .tlclip.armed { outline: 2px solid #ffca28; outline-offset: -2px; }
