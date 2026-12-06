@@ -6,6 +6,7 @@ import { guessProjectName, pickLatest } from './importer';
 import { compositeCut, type Bg } from './render';
 import { BRUSHES, BRUSH_KINDS, type BrushKind } from './brushes';
 import { Player, durOf, fmtTime } from './player';
+import { exportVideo, canEncodeVideo } from './video';
 import { baseName, exportPdf, exportPngs, notesText } from './exporter';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -922,6 +923,7 @@ $('btnExport').addEventListener('click', () => {
     ? '배경: 3D 이미지 (지금 3D 보기라서). 3D가 없는 컷은 콘티로 나갑니다.'
     : '배경: 콘티 그림 (3D 보기에서 내보내면 3D 위에 그려 나갑니다)';
   prepared = null;
+  renderVidOpts();
   dlgExport.showModal();
 });
 $('expClose').addEventListener('click', () => dlgExport.close());
@@ -933,7 +935,29 @@ function scopeCuts(): Cut[] {
   return project.cuts;
 }
 const exportBg = (): Bg => (editor.compare === '3d' ? 'ref' : 'base');
-function expKey() { return [radio('expScope'), radio('expFmt'), $<HTMLInputElement>('expNotes').checked, project.version, exportBg()].join('|'); }
+function vidSize(): [number, number] {
+  const v = $<HTMLSelectElement>('vidSize').value;
+  const even = (n: number) => Math.max(16, Math.min(3840, Math.round(n / 2) * 2));
+  if (v === 'custom') return [even(+$<HTMLInputElement>('vidW').value || 1280), even(+$<HTMLInputElement>('vidH').value || 720)];
+  const [w, h] = v.split('x').map(Number);
+  return [w, h];
+}
+function vidKey() { return [vidSize().join('x'), ...['vidSubs', 'vidLabel', 'vidSound'].map((id) => $<HTMLInputElement>(id).checked)].join(','); }
+function renderVidOpts() {
+  const mp4 = radio('expFmt') === 'mp4';
+  $('vidOpts').hidden = !mp4;
+  $('expNotesWrap').hidden = mp4;
+  $('vidCustom').hidden = $<HTMLSelectElement>('vidSize').value !== 'custom';
+  if (!mp4) return;
+  const cuts = scopeCuts();
+  const sec = cuts.reduce((t, c) => t + durOf(c), 0);
+  const snd = cuts.filter((c) => c.sound).length;
+  $('vidInfo').textContent = canEncodeVideo()
+    ? `${cuts.length}컷 · ${fmtTime(sec, fpsOf())} · ${fpsOf()}fps · 소리 있는 컷 ${snd}개. 긴 영상은 만드는 데 몇 분 걸릴 수 있어요.`
+    : '이 브라우저는 영상 만들기를 지원하지 않습니다. 크롬 최신판을 써 주세요.';
+}
+document.querySelectorAll('#dlgExport input, #dlgExport select').forEach((i) => i.addEventListener('change', renderVidOpts));
+function expKey() { return [radio('expScope'), radio('expFmt'), $<HTMLInputElement>('expNotes').checked, project.version, exportBg(), vidKey()].join('|'); }
 document.querySelectorAll('#dlgExport input').forEach((i) => i.addEventListener('change', () => { prepared = null; $('expStatus').textContent = ''; }));
 
 async function buildExport(): Promise<File[] | null> {
@@ -946,6 +970,14 @@ async function buildExport(): Promise<File[] | null> {
   }
   if (!cuts.length) { toast('내보낼 컷이 없습니다'); return null; }
   const prog = (i: number) => busy(true, `만드는 중… ${Math.min(i + 1, cuts.length)}/${cuts.length}`);
+  if (fmt === 'mp4') {
+    const [w, h] = vidSize();
+    const blob = await exportVideo(cuts, {
+      w, h, fps: fpsOf(), bg: exportBg(),
+      subs: $<HTMLInputElement>('vidSubs').checked, label: $<HTMLInputElement>('vidLabel').checked, sound: $<HTMLInputElement>('vidSound').checked,
+    }, (m) => busy(true, m));
+    return [new File([blob], `${baseName(project)}_${w}x${h}.mp4`, { type: 'video/mp4' })];
+  }
   if (fmt === 'png') return exportPngs(project, cuts, notes, prog, exportBg());
   return [await exportPdf(project, cuts, fmt === 'pdf6' ? 6 : 1, notes, prog, exportBg())];
 }

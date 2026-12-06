@@ -198,7 +198,31 @@
       <label><input type="radio" name="expFmt" value="pdf6" /> PDF 콘티 시트 (한 쪽에 6컷)</label>
       <label><input type="radio" name="expFmt" value="pdf1" /> PDF (한 쪽에 1컷, 크게)</label>
       <label><input type="radio" name="expFmt" value="ddsb" /> 프로젝트 파일 (.ddsb)</label>
-      <label class="small"><input id="expNotes" type="checkbox" checked /> 그림 아래에 컷 번호·대사·메모 넣기 (AI에 보낼 때 추천)</label>
+      <label><input type="radio" name="expFmt" value="mp4" /> 🎬 영상 MP4 (컷 시간·사운드대로)</label>
+      <label class="small" id="expNotesWrap"><input id="expNotes" type="checkbox" checked /> 그림 아래에 컷 번호·대사·메모 넣기 (AI에 보낼 때 추천)</label>
+    </div>
+    <div class="col" id="vidOpts" hidden>
+      <b>영상 설정</b>
+      <label class="row small">크기
+        <select id="vidSize">
+          <option value="1920x1080">가로 1920×1080 (Full HD)</option>
+          <option value="1280x720" selected>가로 1280×720 (HD, 가벼움)</option>
+          <option value="854x480">가로 854×480 (작게)</option>
+          <option value="3840x2160">가로 3840×2160 (4K, 무거움)</option>
+          <option value="1080x1920">세로 1080×1920 (쇼츠·릴스)</option>
+          <option value="720x1280">세로 720×1280</option>
+          <option value="1080x1080">정사각 1080×1080</option>
+          <option value="custom">직접 입력…</option>
+        </select>
+      </label>
+      <span class="row small" id="vidCustom" hidden>
+        <input id="vidW" type="number" min="16" max="3840" step="2" value="1600" style="width:80px" /> ×
+        <input id="vidH" type="number" min="16" max="2160" step="2" value="900" style="width:80px" />
+      </span>
+      <label class="small"><input id="vidSubs" type="checkbox" checked /> 대사 자막 넣기</label>
+      <label class="small"><input id="vidLabel" type="checkbox" checked /> 왼쪽 위에 컷 번호</label>
+      <label class="small"><input id="vidSound" type="checkbox" checked /> 컷 사운드 넣기</label>
+      <p class="dim small" id="vidInfo"></p>
     </div>
     <div class="row wrap">
       <button id="expShare" class="accent">📲 공유 (Claude·ChatGPT 앱 등)</button>
