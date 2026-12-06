@@ -1,6 +1,6 @@
 // 손으로 그은 획을 보고 직선·원·타원·세모·네모·다각형으로 알아본다
 export interface P2 { x: number; y: number }
-export interface Shape { kind: 'line' | 'circle' | 'ellipse' | 'triangle' | 'rect' | 'polygon'; pts: P2[]; name: string }
+export interface Shape { kind: 'line' | 'arc' | 'circle' | 'ellipse' | 'triangle' | 'rect' | 'polygon'; pts: P2[]; name: string }
 
 const dist = (a: P2, b: P2) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -57,8 +57,8 @@ export function recognize(raw: P2[]): Shape | null {
     return { kind: 'line', pts: [first, snapLine(first, last)], name: '직선' };
   }
 
-  // 닫힌 모양만 다룬다
-  if (D > Math.max(0.25 * diag, 24)) return null;
+  // 열린 획: 호(아크)인지 본다
+  if (D > Math.max(0.25 * diag, 24)) return fitArc(pts, L);
   const closed = [...pts, first];
 
   // 꼭짓점 찾기: 시작점에서 가장 먼 점으로 나눠 RDP
@@ -127,8 +127,57 @@ export function recognize(raw: P2[]): Shape | null {
   return null;
 }
 
+/** 열린 획을 원의 일부(호)로 맞춘다. 양 끝은 그린 자리 그대로 원 위로 옮긴다 */
+function fitArc(pts: P2[], L: number): Shape | null {
+  // 최소제곱 원 맞추기 (Kasa): x²+y²+Dx+Ey+F=0
+  let mx = 0, my = 0;
+  for (const p of pts) { mx += p.x; my += p.y; }
+  mx /= pts.length; my /= pts.length;
+  let sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0, sz = 0;
+  const n = pts.length;
+  for (const p of pts) {
+    const x = p.x - mx, y = p.y - my, z = x * x + y * y;
+    sxx += x * x; syy += y * y; sxy += x * y; sxz += x * z; syz += y * z; sz += z;
+  }
+  // 가운데를 0으로 옮겼으니 sx=sy=0 → 2x2로 풀린다
+  const det = sxx * syy - sxy * sxy;
+  if (Math.abs(det) < 1e-9) return null;
+  const Dd = -(sxz * syy - syz * sxy) / det, Ee = -(sxx * syz - sxy * sxz) / det;
+  const cx = mx - Dd / 2, cy = my - Ee / 2;
+  const F = -sz / n;
+  const r0 = Math.sqrt(Math.max(0, Dd * Dd / 4 + Ee * Ee / 4 - F));
+  if (!isFinite(r0) || r0 < 8) return null;
+  // 반지름은 실제 거리 평균으로
+  let r = 0;
+  for (const p of pts) r += Math.hypot(p.x - cx, p.y - cy);
+  r /= pts.length;
+  // 어긋남: 평균·최대
+  let me = 0, xe = 0;
+  for (const p of pts) { const e = Math.abs(Math.hypot(p.x - cx, p.y - cy) - r); me += e; xe = Math.max(xe, e); }
+  me /= pts.length;
+  if (me > Math.max(2.5, r * 0.05) || xe > Math.max(6, r * 0.14)) return null;
+  // 한쪽으로만 도는지 (S자 곡선은 아니다)
+  const ang: number[] = [];
+  for (const p of pts) {
+    let a = Math.atan2(p.y - cy, p.x - cx);
+    if (ang.length) { const q = ang[ang.length - 1]; while (a - q > Math.PI) a -= 2 * Math.PI; while (a - q < -Math.PI) a += 2 * Math.PI; }
+    ang.push(a);
+  }
+  const sweep = ang[ang.length - 1] - ang[0], dir = Math.sign(sweep);
+  if (Math.abs(sweep) < (25 * Math.PI) / 180 || Math.abs(sweep) > (340 * Math.PI) / 180) return null;
+  let peak = ang[0];
+  for (const a of ang) { if ((a - peak) * dir > 0) peak = a; else if ((peak - a) * dir > 0.12) return null; }
+  // 그린 길이와 호 길이가 비슷해야 한다
+  if (Math.abs(r * Math.abs(sweep) - L) > L * 0.2) return null;
+  const k = Math.max(24, Math.ceil((r * Math.abs(sweep)) / 2));
+  const out: P2[] = [];
+  for (let i = 0; i <= k; i++) { const a = ang[0] + (sweep * i) / k; out.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r }); }
+  return { kind: 'arc', pts: out, name: '호' };
+}
+
 /** 모양을 그릴 점 목록 (닫힌 모양은 첫 점으로 돌아온다, 점 간격 step) */
 export function outline(s: Shape, step: number): P2[] {
+  if (s.kind === 'arc') return s.pts;
   const v = s.kind === 'line' ? s.pts : [...s.pts, s.pts[0]];
   if (s.kind === 'circle' || s.kind === 'ellipse') return v;
   const out: P2[] = [v[0]];

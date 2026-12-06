@@ -349,3 +349,5 @@ input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="
 /* S펜 호버 설명 */
 #tip { position: fixed; inset: auto; left: 0; top: 0; margin: 0; padding: 6px 10px; max-width: min(320px, 90vw); border: 1px solid #555; border-radius: 6px; background: #222e; color: #fff; font-size: 13px; line-height: 1.4; pointer-events: none; white-space: pre-line; box-shadow: 0 4px 12px #0008; display: none; z-index: 9999; }
 #tip.on { display: block; }
+
+#btnTouchOff.on { background: #c62828; border-color: #c62828; color: #fff; }

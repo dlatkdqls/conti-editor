@@ -2660,6 +2660,18 @@ fingerIn.addEventListener('change', () => {
   localStorage.setItem('fingerDraw', fingerIn.checked ? '1' : '0');
   updatePenInfo();
 });
+/* 터치 끄기 (툴바 🚫👆 · 입력 칸 체크) */
+const touchOffIn = $<HTMLInputElement>('touchOff');
+function setTouchOff(on: boolean, say = false) {
+  editor.touchOff = on;
+  touchOffIn.checked = on;
+  $('btnTouchOff').classList.toggle('on', on);
+  localStorage.setItem('touchOff', on ? '1' : '0');
+  if (say) toast(on ? '🚫👆 터치 끔: 그림 칸은 펜(과 마우스)으로만 됩니다' : '👆 터치 켬: 손가락도 다시 됩니다', 2200);
+}
+setTouchOff(localStorage.getItem('touchOff') === '1');
+touchOffIn.addEventListener('change', () => setTouchOff(touchOffIn.checked, true));
+$('btnTouchOff').addEventListener('click', () => setTouchOff(!editor.touchOff, true));
 function updatePenInfo() {
   $('penInfo').textContent = editor.penSeen
     ? (editor.fingerDraw ? 'S펜 감지됨. 손가락으로도 그립니다 (두 손가락은 이동·확대).' : 'S펜 감지됨. 손가락·손바닥은 화면 이동·확대만 합니다.')

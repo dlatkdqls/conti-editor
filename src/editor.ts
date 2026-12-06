@@ -62,6 +62,8 @@ export class Editor {
   compare: ViewMode = savedView && VIEWS.includes(savedView) ? savedView : 'base';
   overlayAlpha = 0.5;
   fingerDraw = false;
+  /** 터치 끄기: 그림 칸에서 손가락·손바닥 입력을 모두 무시 (펜·마우스만) */
+  touchOff = false;
   brush: BrushKind = BRUSH_KINDS.includes(localStorage.getItem('brush') as BrushKind) ? localStorage.getItem('brush') as BrushKind : 'pen';
   pressureOn = localStorage.getItem('pressure') !== '0';
   /** 시작·끝을 가늘게 하는 길이(0~100), 손떨림 보정(0~10) */
@@ -513,6 +515,7 @@ export class Editor {
   private onDown(e: PointerEvent) {
     if (!this.cut) return;
     const type = e.pointerType;
+    if (type === 'touch' && this.touchOff) { e.preventDefault(); return; }
     // 스포이드 (PC에서는 펜을 든 채 Alt+클릭도 된다)
     // 투시 소실점 끌기
     if (this.perspOn && this.cut.persp && !(type === 'touch' && (this.penDown || this.touches.size)) && !(type === 'mouse' && e.button !== 0)) {
