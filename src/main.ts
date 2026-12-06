@@ -1094,7 +1094,21 @@ function renderLayers() {
     d.innerHTML = `<button class="eye" title="보이기/숨기기">${l.visible ? '👁' : '—'}</button><input class="lname" /><span class="kind">${l.kind === 'draw' ? '그림' : l.kind === 'image' ? (l.keys?.length ? '🔑 키' : '이미지') : '글자'}</span>`;
     const name = d.querySelector('.lname') as HTMLInputElement;
     name.value = l.name;
-    name.addEventListener('change', () => { l.name = name.value; scheduleSave(); });
+    name.title = '레이어 이름 (눌러서 바꾸기 · Enter로 확정)';
+    // 이름 칸을 누르면 줄 전체를 다시 그리지 않는다 (다시 그리면 글자 칸이 사라져 입력이 안 됨)
+    name.addEventListener('pointerdown', (e) => e.stopPropagation());
+    name.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (c.activeLayerId !== l.id) { c.activeLayerId = l.id; box.querySelectorAll('.layer').forEach((x) => x.classList.remove('on')); d.classList.add('on'); editor.render(); }
+    });
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); else if (e.key === 'Escape') { name.value = l.name; name.blur(); } e.stopPropagation(); });
+    name.addEventListener('change', () => {
+      const v = name.value.trim();
+      if (!v) { name.value = l.name; return; }
+      l.name = v;
+      scheduleSave();
+      toast(`✎ 레이어 이름: ${v}`, 1200);
+    });
     d.querySelector('.eye')!.addEventListener('click', (e) => {
       e.stopPropagation();
       l.visible = !l.visible;
@@ -1110,6 +1124,25 @@ function renderLayers() {
   $<HTMLInputElement>('layerOpacity').value = String(Math.round((active?.opacity ?? 1) * 100));
 }
 $('btnAddDraw').addEventListener('click', () => editor.addLayer('draw'));
+function renderUnderDim() {
+  $('btnUnderDim').classList.toggle('on', editor.underDim);
+  $<HTMLInputElement>('underAlpha').value = String(Math.round(editor.underAlpha * 100));
+  $('underAlphaV').textContent = Math.round(editor.underAlpha * 100) + '%';
+}
+$('btnUnderDim').addEventListener('click', () => {
+  editor.underDim = !editor.underDim;
+  localStorage.setItem('underDim', editor.underDim ? '1' : '0');
+  renderUnderDim();
+  editor.render();
+  toast(editor.underDim ? '◐ 지금 레이어 아래를 흐리게 봅니다 (화면에서만)' : '◐ 아래 흐리게 끔', 1600);
+});
+$<HTMLInputElement>('underAlpha').addEventListener('input', (e) => {
+  editor.underAlpha = +(e.target as HTMLInputElement).value / 100;
+  localStorage.setItem('underAlpha', String(editor.underAlpha));
+  renderUnderDim();
+  editor.render();
+});
+renderUnderDim();
 $('btnAddText').addEventListener('click', () => editor.addLayer('text'));
 let opBefore = -1;
 $<HTMLInputElement>('layerOpacity').addEventListener('change', () => {

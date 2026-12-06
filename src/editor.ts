@@ -102,6 +102,9 @@ export class Editor {
   flipView = false;
   /** 화면 회전(라디안) — 그림은 그대로, 보는 각도만. 두 손가락으로 돌린다 */
   rot = 0;
+  /** 지금 레이어 아래(밑그림·콘티 그림 포함)를 흐리게 보기 — 화면에서만, 저장·내보내기는 그대로 */
+  underDim = localStorage.getItem('underDim') === '1';
+  underAlpha = +(localStorage.getItem('underAlpha') || 0.3);
   rotGesture = localStorage.getItem('rotGesture') !== '0';
   /** 손가락 톡 판정 */
   private tapS: { t0: number; max: number; moved: boolean; start: Map<number, { x: number; y: number }>; view: { scale: number; ox: number; oy: number; rot: number } } | null = null;
@@ -481,16 +484,21 @@ export class Editor {
       g.shadowBlur = 0;
       g.imageSmoothingQuality = 'high';
       if (this.compare === '3d' && this.refBmp) this.drawContain(g, this.refBmp, c);
-      else if (this.baseBmp && c.baseVisible) g.drawImage(this.baseBmp, 0, 0, c.w, c.h);
+      else if (this.baseBmp && c.baseVisible) {
+        if (this.underDim) g.globalAlpha = this.underAlpha;
+        g.drawImage(this.baseBmp, 0, 0, c.w, c.h);
+        g.globalAlpha = 1;
+      }
       if (this.compare === 'overlay' && this.refBmp) {
         g.globalAlpha = this.overlayAlpha;
         this.drawContain(g, this.refBmp, c);
         g.globalAlpha = 1;
       }
       if (this.onion.on) this.paintOnion(g, c);
-      for (const l of c.layers) {
+      const actI = this.underDim ? c.layers.findIndex((l) => l.id === c.activeLayerId) : -1;
+      for (const [li, l] of c.layers.entries()) {
         if (!l.visible) continue;
-        g.globalAlpha = l.opacity;
+        g.globalAlpha = l.opacity * (li < actI ? this.underAlpha : 1);
         if (l.kind === 'draw') {
           if (l.canvas) g.drawImage(l.canvas, 0, 0);
           if (this.stroke && this.stroke.layer === l && this.isBuf(this.stroke)) { g.globalAlpha = l.opacity * this.bufAlpha(); g.drawImage(this.strokeBuf, 0, 0); }
