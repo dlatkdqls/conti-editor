@@ -1901,7 +1901,7 @@ export class Editor {
     const total = s.pts[n - 1].d;
     if (total * this.scale < 30) return; // 점·짧은 빗금은 그대로
     const eps = (1.5 + this.curveK) / this.scale; // 화면 2.5~11.5px 떨림을 걷는다
-    const xy = cleanCurve(s.pts, eps, Math.max(0.75, 1.5 / this.scale), this.curveFair * 8);
+    const xy = cleanCurve(s.pts, eps, Math.max(0.75, 1.5 / this.scale), (this.curveFair * 4) / this.scale);
     if (xy.length < 2) return;
     let L = 0;
     const ds = xy.map((q, i) => (i ? (L += Math.hypot(q.x - xy[i - 1].x, q.y - xy[i - 1].y)) : 0));

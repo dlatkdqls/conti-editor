@@ -199,7 +199,7 @@ export function cleanCurve(pts: P2[], eps: number, step: number, fair = 0): P2[]
   const out = splineThrough(rdp(pts, eps), step);
   if (fair <= 0) return out;
   // 굵은 간격(eps 정도)에서 곡률을 고르게 한 뒤 다시 매끈하게 잇는다
-  return splineThrough(fairCurve(out, Math.max(step, eps), fair), step);
+  return fairCurve(out, step, fair);
 }
 
 /** 길이를 따라 고른 간격으로 다시 찍는다 */
@@ -218,24 +218,35 @@ function resample(pts: P2[], h: number): P2[] {
 }
 
 /**
- * 곡률 고르게 다듬기 (Taubin λ|μ): 굽은 정도가 들쭉날쭉한 곳을 고르게 펴되
- * 보통 스무딩처럼 곡선이 쪼그라들지 않는다. 양 끝은 고정. iters가 클수록 더 고르게
+ * 곡률 고르게 다듬기: 길이 sigma 가우스로 부드럽게 하되, 남은 차이를 되먹여(3번) 큰 물결은
+ * 거의 그대로 두고 잔굴곡만 지운다 (전달 1-(1-g)^3 — 1을 넘지 않아 부풀지 않는다). 양 끝 고정
  */
-function fairCurve(pts: P2[], step: number, iters: number): P2[] {
-  let P = resample(pts, step);
-  const n = P.length;
+function fairCurve(pts: P2[], step: number, sigma: number): P2[] {
+  const h = Math.max(step, sigma / 12);
+  const P = resample(pts, h), n = P.length;
   if (n < 5) return P;
-  const lam = 0.5, mu = -0.53;
-  const pass = (k: number) => {
-    const Q = P.map((p) => ({ ...p }));
-    for (let i = 1; i < n - 1; i++) {
-      Q[i].x = P[i].x + k * ((P[i - 1].x + P[i + 1].x) / 2 - P[i].x);
-      Q[i].y = P[i].y + k * ((P[i - 1].y + P[i + 1].y) / 2 - P[i].y);
-    }
-    P = Q;
+  const s = sigma / h, R = Math.ceil(s * 3);
+  const ker = Array.from({ length: R + 1 }, (_, k) => Math.exp((-k * k) / (2 * s * s)));
+  // 양 끝 바깥은 끝점을 중심으로 뒤집어 이어 붙인다 (끝 방향 유지)
+  const at = (A: P2[], i: number): P2 => {
+    if (i < 0) { const q = A[Math.min(n - 1, -i)]; return { x: 2 * A[0].x - q.x, y: 2 * A[0].y - q.y }; }
+    if (i >= n) { const q = A[Math.max(0, 2 * (n - 1) - i)]; return { x: 2 * A[n - 1].x - q.x, y: 2 * A[n - 1].y - q.y }; }
+    return A[i];
   };
-  for (let t = 0; t < iters; t++) { pass(lam); pass(mu); }
-  return P;
+  const blur = (A: P2[]): P2[] => A.map((_, i) => {
+    let x = 0, y = 0, w = 0;
+    for (let k = -R; k <= R; k++) { const q = at(A, i + k), c = ker[Math.abs(k)]; x += q.x * c; y += q.y * c; w += c; }
+    return { x: x / w, y: y / w };
+  });
+  let X = blur(P);
+  for (let t = 0; t < 2; t++) {
+    const D = P.map((p, i) => ({ x: p.x - X[i].x, y: p.y - X[i].y }));
+    const B = blur(D);
+    X = X.map((p, i) => ({ x: p.x + B[i].x, y: p.y + B[i].y }));
+  }
+  X[0] = P[0];
+  X[n - 1] = P[n - 1];
+  return X;
 }
 
 /** 점들을 지나는 매끈한 곡선 (centripetal Catmull-Rom) */
