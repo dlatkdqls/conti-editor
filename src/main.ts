@@ -1,0 +1,727 @@
+import './style.css';
+import { cutOrder, newCut, newProject, nextCutNo, uid, verTag, type Cut, type Project } from './model';
+import { Editor, type Tool, type CompareMode } from './editor';
+import * as st from './storage';
+import { guessProjectName, pickLatest } from './importer';
+import { compositeCut } from './render';
+import { baseName, exportPdf, exportPngs, notesText } from './exporter';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+let project: Project = newProject();
+const editor = new Editor($('view') as HTMLCanvasElement, $('cmpCanvas') as HTMLCanvasElement, {
+  change: (kind) => {
+    if (kind === 'layers') renderLayers();
+    else { scheduleThumb(); renderCutMeta(); }
+    scheduleSave();
+  },
+  history: () => {
+    ($('btnUndo') as HTMLButtonElement).disabled = !editor.canUndo();
+    ($('btnRedo') as HTMLButtonElement).disabled = !editor.canRedo();
+  },
+  zoom: (pct) => { $('zoomInfo').textContent = editor.cut ? `${pct}%` : ''; },
+  pen: () => { updatePenInfo(); toast('S펜을 찾았습니다. 이제 손가락은 화면 이동·확대만 합니다.'); },
+});
+
+/* ================= 공통 ================= */
+let toastTimer = 0;
+function toast(msg: string, ms = 2600) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (t.hidden = true), ms);
+}
+function busy(on: boolean, text = '처리 중…') {
+  $('busy').hidden = !on;
+  $('busyText').textContent = text;
+}
+async function guard<T>(text: string, fn: () => Promise<T>): Promise<T | undefined> {
+  busy(true, text);
+  try { return await fn(); }
+  catch (e) { console.error(e); toast('문제가 생겼습니다: ' + ((e as Error).message || e), 5000); }
+  finally { busy(false); }
+}
+const current = (): Cut | null => project.cuts.find((c) => c.id === project.currentCutId) || null;
+
+/* ================= 자동 저장 ================= */
+let saveTimer = 0;
+let saving: Promise<void> | null = null;
+function scheduleSave(ms = 1500) {
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(saveNow, ms);
+}
+async function saveNow() {
+  clearTimeout(saveTimer);
+  if (saving) await saving;
+  saving = st.autosave(project).catch((e) => { console.error(e); toast('자동 저장 실패: ' + e.message, 5000); });
+  await saving;
+  saving = null;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
+window.addEventListener('pagehide', () => { saveNow(); });
+
+/* ================= 썸네일 ================= */
+let thumbTimer = 0;
+function scheduleThumb() {
+  clearTimeout(thumbTimer);
+  const c = current();
+  thumbTimer = window.setTimeout(() => { if (c) makeThumb(c).then(() => updateCutThumb(c)); }, 700);
+}
+async function makeThumb(c: Cut) {
+  const cv = await compositeCut(c, 320);
+  const b = await st.canvasToBlob(cv, 'image/jpeg', 0.8);
+  if (c.thumbUrl) URL.revokeObjectURL(c.thumbUrl);
+  c.thumb = b;
+  c.thumbUrl = URL.createObjectURL(b);
+}
+
+/* ================= 컷 목록 ================= */
+const cutsEl = $('cuts');
+function renderCuts() {
+  cutsEl.innerHTML = '';
+  for (const c of project.cuts) cutsEl.appendChild(cutEl(c));
+  $('empty').hidden = project.cuts.length > 0;
+  renderCutMeta();
+}
+function cutEl(c: Cut): HTMLElement {
+  const d = document.createElement('div');
+  d.className = 'cut' + (c.id === project.currentCutId ? ' on' : '');
+  d.dataset.id = c.id;
+  d.innerHTML = `<img alt="" /><div class="meta"><span class="handle" title="끌어서 순서 바꾸기">⠿</span><span class="no"></span><span class="dur"></span></div>`;
+  const img = d.querySelector('img')!;
+  if (c.thumbUrl) img.src = c.thumbUrl;
+  d.querySelector('.no')!.textContent = c.no;
+  d.querySelector('.dur')!.textContent = `${c.duration}초`;
+  if (c.modified) d.insertAdjacentHTML('beforeend', '<span class="mod">수정</span>');
+  if (c.ref) d.insertAdjacentHTML('beforeend', '<span class="ref">비교</span>');
+  d.addEventListener('click', () => selectCut(c.id));
+  setupDrag(d.querySelector('.handle') as HTMLElement, c);
+  return d;
+}
+function updateCutThumb(c: Cut) {
+  const el = cutsEl.querySelector(`[data-id="${c.id}"]`);
+  if (el) el.replaceWith(cutEl(c));
+}
+function renderCutMeta() {
+  // 현재 컷의 썸네일 칸만 갱신(번호·시간·수정 표시)
+  const c = current();
+  if (c) updateCutThumbLight(c);
+}
+function updateCutThumbLight(c: Cut) {
+  const el = cutsEl.querySelector(`[data-id="${c.id}"]`);
+  if (!el) return;
+  el.querySelector('.no')!.textContent = c.no;
+  el.querySelector('.dur')!.textContent = `${c.duration}초`;
+  const mod = el.querySelector('.mod');
+  if (c.modified && !mod) el.insertAdjacentHTML('beforeend', '<span class="mod">수정</span>');
+  if (!c.modified && mod) mod.remove();
+}
+
+async function selectCut(id: string) {
+  if (editor.cut && editor.cut.id === id) return;
+  project.currentCutId = id;
+  cutsEl.querySelectorAll('.cut').forEach((e) => e.classList.toggle('on', (e as HTMLElement).dataset.id === id));
+  const c = current();
+  fillCutInfo();
+  renderLayers();
+  await editor.showCut(c);
+  renderLayers();
+  cutsEl.querySelector('.cut.on')?.scrollIntoView({ block: 'nearest' });
+  scheduleSave(3000);
+}
+
+function setupDrag(handle: HTMLElement, c: Cut) {
+  let over: HTMLElement | null = null, after = false;
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    handle.setPointerCapture(e.pointerId);
+    handle.closest('.cut')!.classList.add('dragging');
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!handle.hasPointerCapture(e.pointerId)) return;
+    const el = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest('.cut') as HTMLElement | null;
+    over?.classList.remove('dropbefore', 'dropafter');
+    over = el && el.dataset.id !== c.id ? el : null;
+    if (over) {
+      const r = over.getBoundingClientRect();
+      after = e.clientY > r.top + r.height / 2;
+      over.classList.add(after ? 'dropafter' : 'dropbefore');
+    }
+    // 가장자리에서 자동 스크롤
+    const lr = cutsEl.getBoundingClientRect();
+    if (e.clientY < lr.top + 40) cutsEl.scrollTop -= 12;
+    if (e.clientY > lr.bottom - 40) cutsEl.scrollTop += 12;
+  });
+  const end = () => {
+    handle.closest('.cut')?.classList.remove('dragging');
+    if (over) {
+      over.classList.remove('dropbefore', 'dropafter');
+      const from = project.cuts.indexOf(c);
+      project.cuts.splice(from, 1);
+      let to = project.cuts.findIndex((x) => x.id === over!.dataset.id);
+      if (after) to++;
+      project.cuts.splice(to, 0, c);
+      over = null;
+      renderCuts();
+      scheduleSave();
+    }
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', () => { over?.classList.remove('dropbefore', 'dropafter'); over = null; handle.closest('.cut')?.classList.remove('dragging'); });
+}
+
+$('btnAddCut').addEventListener('click', async () => {
+  const c = newCut(nextCutNo(project));
+  const idx = project.cuts.findIndex((x) => x.id === project.currentCutId);
+  project.cuts.splice(idx + 1, 0, c);
+  await makeThumb(c);
+  renderCuts();
+  selectCut(c.id);
+});
+$('btnDupCut').addEventListener('click', () => guard('복제 중…', async () => {
+  const s = current();
+  if (!s) return;
+  await st.flushProject(project);
+  const c: Cut = {
+    ...s, id: uid(), no: s.no + '_2', thumbUrl: '', modified: true,
+    layers: s.layers.map((l) => (l.kind === 'draw'
+      ? { ...l, id: uid(), canvas: null, rev: 0, savedRev: 0 }
+      : { ...l, id: uid(), items: l.items.map((t) => ({ ...t, id: uid() })) })),
+  };
+  c.activeLayerId = c.layers[c.layers.length - 1]?.id || '';
+  project.cuts.splice(project.cuts.indexOf(s) + 1, 0, c);
+  await makeThumb(c);
+  renderCuts();
+  await selectCut(c.id);
+}));
+$('btnDelCut').addEventListener('click', async () => {
+  const c = current();
+  if (!c || !confirm(`${c.no} 컷을 삭제할까요?`)) return;
+  const i = project.cuts.indexOf(c);
+  project.cuts.splice(i, 1);
+  const next = project.cuts[Math.min(i, project.cuts.length - 1)];
+  project.currentCutId = '';
+  renderCuts();
+  if (next) await selectCut(next.id);
+  else await editor.showCut(null);
+  scheduleSave();
+});
+
+/* ================= 컷 정보 ================= */
+const cutNo = $<HTMLInputElement>('cutNo'), cutDur = $<HTMLInputElement>('cutDur');
+const cutDia = $<HTMLTextAreaElement>('cutDialogue'), cutMemo = $<HTMLTextAreaElement>('cutMemo');
+const cutMod = $<HTMLInputElement>('cutModified');
+function fillCutInfo() {
+  const c = current();
+  for (const el of [cutNo, cutDur, cutDia, cutMemo, cutMod]) el.disabled = !c;
+  cutNo.value = c?.no || '';
+  cutDur.value = c ? String(c.duration) : '';
+  cutDia.value = c?.dialogue || '';
+  cutMemo.value = c?.memo || '';
+  cutMod.checked = !!c?.modified;
+  $<HTMLInputElement>('baseVisible').checked = c ? c.baseVisible : true;
+}
+function onInfo(fn: (c: Cut) => void, markMod = true) {
+  return () => {
+    const c = current();
+    if (!c) return;
+    fn(c);
+    if (markMod) { c.modified = true; cutMod.checked = true; }
+    renderCutMeta();
+    scheduleSave();
+  };
+}
+cutNo.addEventListener('input', onInfo((c) => { c.no = cutNo.value.trim() || c.no; }, false));
+cutDur.addEventListener('input', onInfo((c) => { const v = parseFloat(cutDur.value); if (!isNaN(v)) c.duration = v; }));
+cutDia.addEventListener('input', onInfo((c) => { c.dialogue = cutDia.value; }));
+cutMemo.addEventListener('input', onInfo((c) => { c.memo = cutMemo.value; }));
+cutMod.addEventListener('change', onInfo((c) => { c.modified = cutMod.checked; }, false));
+$<HTMLInputElement>('baseVisible').addEventListener('change', (e) => {
+  const c = current();
+  if (!c) return;
+  c.baseVisible = (e.target as HTMLInputElement).checked;
+  editor.render();
+  scheduleThumb();
+  scheduleSave();
+});
+
+/* ================= 레이어 ================= */
+function renderLayers() {
+  const box = $('layers');
+  box.innerHTML = '';
+  const c = current();
+  if (!c) return;
+  const active = editor.activeLayer();
+  for (const l of [...c.layers].reverse()) {
+    const d = document.createElement('div');
+    d.className = 'layer' + (l === active ? ' on' : '');
+    d.innerHTML = `<button class="eye" title="보이기/숨기기">${l.visible ? '👁' : '—'}</button><input class="lname" /><span class="kind">${l.kind === 'draw' ? '그림' : '글자'}</span>`;
+    const name = d.querySelector('.lname') as HTMLInputElement;
+    name.value = l.name;
+    name.addEventListener('change', () => { l.name = name.value; scheduleSave(); });
+    d.querySelector('.eye')!.addEventListener('click', (e) => {
+      e.stopPropagation();
+      l.visible = !l.visible;
+      renderLayers();
+      editor.render();
+      scheduleThumb();
+      scheduleSave();
+    });
+    d.addEventListener('click', () => { c.activeLayerId = l.id; renderLayers(); });
+    box.appendChild(d);
+  }
+  $<HTMLInputElement>('layerOpacity').value = String(Math.round((active?.opacity ?? 1) * 100));
+}
+$('btnAddDraw').addEventListener('click', () => editor.addLayer('draw'));
+$('btnAddText').addEventListener('click', () => editor.addLayer('text'));
+$<HTMLInputElement>('layerOpacity').addEventListener('input', (e) => {
+  const l = editor.activeLayer();
+  if (!l) return;
+  l.opacity = +(e.target as HTMLInputElement).value / 100;
+  editor.render();
+  scheduleThumb();
+  scheduleSave();
+});
+function moveLayer(d: number) {
+  const c = current(), l = editor.activeLayer();
+  if (!c || !l) return;
+  const i = c.layers.indexOf(l), j = i + d;
+  if (j < 0 || j >= c.layers.length) return;
+  c.layers.splice(i, 1);
+  c.layers.splice(j, 0, l);
+  renderLayers();
+  editor.render();
+  scheduleThumb();
+  scheduleSave();
+}
+$('btnLayerUp').addEventListener('click', () => moveLayer(1));
+$('btnLayerDown').addEventListener('click', () => moveLayer(-1));
+$('btnLayerClear').addEventListener('click', () => {
+  const l = editor.activeLayer();
+  if (l && confirm(`"${l.name}" 레이어를 비울까요? (실행 취소 가능)`)) editor.clearActiveLayer();
+});
+$('btnLayerDel').addEventListener('click', () => {
+  const c = current(), l = editor.activeLayer();
+  if (!c || !l) return;
+  if (c.layers.length <= 1) { toast('레이어가 하나뿐이라 지울 수 없습니다'); return; }
+  if (!confirm(`"${l.name}" 레이어를 삭제할까요? (되돌릴 수 없음)`)) return;
+  c.layers.splice(c.layers.indexOf(l), 1);
+  c.activeLayerId = c.layers[c.layers.length - 1].id;
+  c.modified = true;
+  renderLayers();
+  editor.render();
+  scheduleThumb();
+  scheduleSave();
+});
+
+/* ================= 도구 ================= */
+const SWATCHES = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#fb8c00', '#8e24aa', '#000000', '#ffffff'];
+const sw = $('swatches');
+const colorIn = $<HTMLInputElement>('color');
+const sizeIn = $<HTMLInputElement>('size');
+function setColor(c: string) {
+  editor.color = c;
+  colorIn.value = c;
+  sw.querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.c === c));
+  updateSizeDot();
+  editor.applyColorToSelection();
+  localStorage.setItem('color', c);
+}
+for (const c of SWATCHES) {
+  const b = document.createElement('button');
+  b.dataset.c = c;
+  b.style.background = c;
+  b.title = c;
+  b.addEventListener('click', () => setColor(c));
+  sw.appendChild(b);
+}
+colorIn.addEventListener('input', () => setColor(colorIn.value));
+
+function setTool(t: Tool) {
+  if (t !== 'text') { editor.commitTextEdit(); editor.selText = null; editor.render(); }
+  editor.tool = t;
+  document.querySelectorAll<HTMLElement>('#tools .tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+  if (t === 'pen' || t === 'eraser') { sizeIn.min = '1'; sizeIn.max = t === 'pen' ? '80' : '200'; sizeIn.value = String(editor.sizes[t]); }
+  else if (t === 'text') { sizeIn.min = '8'; sizeIn.max = '200'; sizeIn.value = String(editor.textSize); }
+  sizeIn.disabled = t === 'hand';
+  updateSizeDot();
+}
+document.querySelectorAll<HTMLElement>('#tools .tool').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool as Tool)));
+sizeIn.addEventListener('input', () => {
+  const v = +sizeIn.value;
+  if (editor.tool === 'pen' || editor.tool === 'eraser') editor.sizes[editor.tool] = v;
+  else if (editor.tool === 'text') editor.textSize = v;
+  updateSizeDot();
+  localStorage.setItem('sizes', JSON.stringify({ ...editor.sizes, text: editor.textSize }));
+});
+function updateSizeDot() {
+  const v = +sizeIn.value;
+  $('sizeVal').textContent = String(v);
+  const dot = $('sizeDot');
+  const d = Math.max(4, Math.min(26, v / 2));
+  dot.style.width = dot.style.height = d + 'px';
+  dot.style.background = editor.tool === 'eraser' ? '#fff' : editor.color;
+}
+$('btnUndo').addEventListener('click', () => editor.undo());
+$('btnRedo').addEventListener('click', () => editor.redo());
+
+const cmpSel = $<HTMLSelectElement>('compareMode');
+const ovAlpha = $<HTMLInputElement>('overlayAlpha');
+cmpSel.addEventListener('change', () => {
+  const m = cmpSel.value as CompareMode;
+  $('comparePane').hidden = m !== 'side';
+  ovAlpha.hidden = m !== 'overlay';
+  editor.setCompare(m);
+});
+ovAlpha.addEventListener('input', () => { editor.overlayAlpha = +ovAlpha.value / 100; editor.render(); });
+
+$('btnCuts').addEventListener('click', () => { $('cutlist').classList.toggle('closed'); });
+$('btnSide').addEventListener('click', () => { $('side').classList.toggle('closed'); });
+
+const fingerIn = $<HTMLInputElement>('fingerDraw');
+fingerIn.checked = localStorage.getItem('fingerDraw') === '1';
+editor.fingerDraw = fingerIn.checked;
+fingerIn.addEventListener('change', () => {
+  editor.fingerDraw = fingerIn.checked;
+  localStorage.setItem('fingerDraw', fingerIn.checked ? '1' : '0');
+  updatePenInfo();
+});
+function updatePenInfo() {
+  $('penInfo').textContent = editor.penSeen
+    ? (editor.fingerDraw ? 'S펜 감지됨. 손가락으로도 그립니다 (두 손가락은 이동·확대).' : 'S펜 감지됨. 손가락·손바닥은 화면 이동·확대만 합니다.')
+    : 'S펜을 쓰면 손가락·손바닥은 자동으로 화면 이동만 합니다.';
+}
+
+/* ================= 프로젝트 이름 ================= */
+const projName = $<HTMLInputElement>('projName');
+function renderProjectHead() {
+  projName.value = project.name;
+  $('projVer').textContent = verTag(project.version);
+  document.title = `${baseName(project)} - 콘티 편집기`;
+}
+projName.addEventListener('change', () => {
+  project.name = projName.value.trim().replace(/[\\/:*?"<>|]/g, '_') || project.name;
+  renderProjectHead();
+  scheduleSave();
+});
+
+/* ================= 불러오기 ================= */
+const dlgImport = $<HTMLDialogElement>('dlgImport');
+$('btnImport').addEventListener('click', () => dlgImport.showModal());
+$('impClose').addEventListener('click', () => dlgImport.close());
+const impTarget = () => (document.querySelector('input[name="impTarget"]:checked') as HTMLInputElement).value as 'base' | 'ref';
+
+$('impFolder').addEventListener('click', async () => {
+  if (!st.hasFsAccess()) {
+    toast('이 기기에서는 폴더를 직접 열 수 없어요. 이미지 파일을 여러 장 골라 주세요.');
+    $('fileImages').click();
+    return;
+  }
+  const dir = await st.pickDir('conti-import', 'read');
+  if (!dir) return;
+  dlgImport.close();
+  await guard('폴더 읽는 중…', async () => importFiles(await st.readDirFiles(dir), impTarget()));
+});
+$('impFiles').addEventListener('click', () => $('fileImages').click());
+$<HTMLInputElement>('fileImages').addEventListener('change', async (e) => {
+  const inp = e.target as HTMLInputElement;
+  const files = [...(inp.files || [])];
+  inp.value = '';
+  if (!files.length) return;
+  dlgImport.close();
+  await guard('이미지 불러오는 중…', () => importFiles(files, impTarget()));
+});
+$('impProject').addEventListener('click', () => $('fileProject').click());
+$<HTMLInputElement>('fileProject').addEventListener('change', async (e) => {
+  const inp = e.target as HTMLInputElement;
+  const f = inp.files?.[0];
+  inp.value = '';
+  if (!f) return;
+  dlgImport.close();
+  if (project.cuts.length && !confirm('지금 작업을 닫고 이 프로젝트 파일을 열까요?\n(지금 작업은 먼저 💾 저장해 두세요)')) return;
+  await guard('프로젝트 여는 중…', async () => {
+    const p = await st.projectFromFile(f);
+    await setProject(p);
+    for (const c of project.cuts) if (!c.thumbUrl) await makeThumb(c);
+    renderCuts();
+    await saveNow();
+    toast(`${f.name} 을(를) 열었습니다 (${p.cuts.length}컷)`);
+  });
+});
+
+async function importFiles(files: File[], target: 'base' | 'ref') {
+  const { items, skipped } = pickLatest(files);
+  if (!items.length) { toast('불러올 그림이 없습니다'); return; }
+  if (!project.cuts.length) {
+    const g = guessProjectName(files);
+    if (g) project.name = g;
+  }
+  let created = 0, updated = 0;
+  const touched: Cut[] = [];
+  for (let i = 0; i < items.length; i++) {
+    busy(true, `불러오는 중… ${i + 1}/${items.length}`);
+    const it = items[i];
+    const blob = new Blob([await it.file.arrayBuffer()], { type: it.file.type || 'image/png' });
+    const bmp = await createImageBitmap(blob);
+    const no = it.no || nextCutNo(project);
+    let c = project.cuts.find((x) => x.no === no);
+    if (!c) {
+      c = newCut(no, bmp.width, bmp.height);
+      const pos = project.cuts.findIndex((x) => cutOrder(x.no) > cutOrder(no));
+      if (pos < 0 || !it.no) project.cuts.push(c);
+      else project.cuts.splice(pos, 0, c);
+      created++;
+    } else updated++;
+    if (target === 'base') {
+      c.base = blob;
+      c.baseName = it.file.name;
+      if (!c.layers.some((l) => (l.kind === 'draw' && (l.blob || l.canvas)) || (l.kind === 'text' && l.items.length))) {
+        c.w = bmp.width;
+        c.h = bmp.height;
+      }
+    } else {
+      c.ref = blob;
+      c.refName = it.file.name;
+    }
+    bmp.close();
+    touched.push(c);
+  }
+  for (let i = 0; i < touched.length; i++) {
+    busy(true, `미리보기 만드는 중… ${i + 1}/${touched.length}`);
+    await makeThumb(touched[i]);
+  }
+  renderProjectHead();
+  renderCuts();
+  const cur = current();
+  if (!cur || touched.includes(cur)) {
+    const target0 = cur && touched.includes(cur) ? cur : touched[0];
+    project.currentCutId = '';
+    editor.cut = null;
+    await selectCut(target0.id);
+  }
+  await saveNow();
+  toast(`${target === 'base' ? '원본' : '비교용'} ${items.length}장: 새 컷 ${created}, 갱신 ${updated}` + (skipped.length ? `, 건너뜀 ${skipped.length}` : ''), 4000);
+}
+
+/* ================= 저장 ================= */
+const writtenThisSession = new Set<string>();
+async function saveProjectFile(bump: boolean) {
+  if (!st.hasFsAccess()) {
+    await saveNow();
+    if (bump) { project.version++; renderProjectHead(); }
+    const f = await st.projectToFile(project);
+    st.download(f, `${baseName(project)}.ddsb`);
+    toast(`탭 안에 자동 저장됨 + ${baseName(project)}.ddsb 내려받기`);
+    return;
+  }
+  const dir = await st.getSaveDir(true);
+  if (!dir) return;
+  await guard('저장 중…', async () => {
+    const names = await st.listNames(dir);
+    const re = new RegExp('^' + project.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '_V(\\d+)\\.ddsb$', 'i');
+    const maxV = names.reduce((m, n) => { const r = n.match(re); return r ? Math.max(m, +r[1]) : m; }, 0);
+    if (bump) project.version = Math.max(project.version, maxV) + 1;
+    let name = `${baseName(project)}.ddsb`;
+    if (!bump && names.includes(name) && !writtenThisSession.has(name)) {
+      busy(false);
+      const ok = confirm(`${name} 파일이 이미 있습니다.\n[확인] 덮어쓰기\n[취소] 새 버전 ${verTag(Math.max(project.version, maxV) + 1)} 으로 저장`);
+      busy(true, '저장 중…');
+      if (!ok) {
+        project.version = Math.max(project.version, maxV) + 1;
+        name = `${baseName(project)}.ddsb`;
+      }
+    }
+    const blob = await st.projectToFile(project);
+    await st.writeFile(dir, name, blob);
+    writtenThisSession.add(name);
+    renderProjectHead();
+    await saveNow();
+    toast(`저장했습니다: ${dir.name}\\${name}`);
+  });
+}
+$('btnSave').addEventListener('click', () => saveProjectFile(false));
+
+/* ================= 내보내기 ================= */
+const dlgExport = $<HTMLDialogElement>('dlgExport');
+let prepared: { key: string; files: File[] } | null = null;
+$('btnExport').addEventListener('click', () => {
+  editor.commitTextEdit();
+  $('expModCount').textContent = String(project.cuts.filter((c) => c.modified).length);
+  $('expStatus').textContent = '';
+  prepared = null;
+  dlgExport.showModal();
+});
+$('expClose').addEventListener('click', () => dlgExport.close());
+const radio = (n: string) => (document.querySelector(`input[name="${n}"]:checked`) as HTMLInputElement).value;
+function scopeCuts(): Cut[] {
+  const s = radio('expScope');
+  if (s === 'current') return current() ? [current()!] : [];
+  if (s === 'modified') return project.cuts.filter((c) => c.modified);
+  return project.cuts;
+}
+function expKey() { return [radio('expScope'), radio('expFmt'), $<HTMLInputElement>('expNotes').checked, project.version].join('|'); }
+document.querySelectorAll('#dlgExport input').forEach((i) => i.addEventListener('change', () => { prepared = null; $('expStatus').textContent = ''; }));
+
+async function buildExport(): Promise<File[] | null> {
+  const cuts = scopeCuts();
+  const fmt = radio('expFmt');
+  const notes = $<HTMLInputElement>('expNotes').checked;
+  if (fmt === 'ddsb') {
+    const b = await st.projectToFile(project);
+    return [new File([b], `${baseName(project)}.ddsb`, { type: 'application/zip' })];
+  }
+  if (!cuts.length) { toast('내보낼 컷이 없습니다'); return null; }
+  const prog = (i: number) => busy(true, `만드는 중… ${Math.min(i + 1, cuts.length)}/${cuts.length}`);
+  if (fmt === 'png') return exportPngs(project, cuts, notes, prog);
+  return [await exportPdf(project, cuts, fmt === 'pdf6' ? 6 : 1, notes, prog)];
+}
+
+$('expShare').addEventListener('click', async () => {
+  const key = expKey();
+  if (prepared && prepared.key === key) { await doShare(prepared.files); return; }
+  const files = await guard('만드는 중…', buildExport);
+  if (!files) return;
+  prepared = { key, files };
+  await doShare(files);
+});
+async function doShare(files: File[]) {
+  if (!st.canShareFiles(files)) {
+    $('expStatus').textContent = '이 기기·형식은 바로 공유가 안 됩니다. "파일로 저장"을 써 주세요.';
+    return;
+  }
+  try {
+    await navigator.share({ files, title: baseName(project) });
+    $('expStatus').textContent = `공유했습니다 (${files.length}개 파일)`;
+  } catch (e) {
+    const n = (e as Error).name;
+    if (n === 'AbortError') $('expStatus').textContent = '공유를 취소했습니다.';
+    else $('expStatus').textContent = `준비가 끝났습니다. 📲 공유를 한 번 더 눌러 주세요. (${files.length}개 파일)`;
+  }
+}
+$('expSave').addEventListener('click', async () => {
+  const key = expKey();
+  const files = prepared && prepared.key === key ? prepared.files : await guard('만드는 중…', buildExport);
+  if (!files) return;
+  prepared = { key, files };
+  if (st.hasFsAccess()) {
+    const dir = await st.pickDir('conti-export', 'readwrite');
+    if (!dir) return;
+    await guard('저장 중…', async () => {
+      let skippedExisting = 0;
+      for (const f of files) {
+        if (await st.fileExists(dir, f.name)) {
+          if (!confirm(`${f.name} 이(가) 이미 있습니다. 덮어쓸까요?`)) { skippedExisting++; continue; }
+        }
+        await st.writeFile(dir, f.name, f);
+      }
+      $('expStatus').textContent = `${dir.name} 폴더에 ${files.length - skippedExisting}개 저장했습니다.`;
+    });
+  } else {
+    for (const f of files) st.download(f, f.name);
+    $('expStatus').textContent = `${files.length}개 파일을 내려받았습니다 (다운로드 폴더).`;
+  }
+});
+$('expCopy').addEventListener('click', async () => {
+  const txt = notesText(project, scopeCuts());
+  try {
+    await navigator.clipboard.writeText(txt);
+    $('expStatus').textContent = '메모 글을 복사했습니다. 채팅창에 붙여 넣으세요.';
+  } catch {
+    $('expStatus').textContent = '복사가 막혔습니다.';
+  }
+});
+
+/* ================= 더 보기 ================= */
+const dlgMenu = $<HTMLDialogElement>('dlgMenu');
+$('btnMenu').addEventListener('click', () => {
+  $('mnInfo').textContent = `${baseName(project)} · ${project.cuts.length}컷 · 고친 컷 ${project.cuts.filter((c) => c.modified).length}개`;
+  ($('mnSaveFolder') as HTMLButtonElement).hidden = !st.hasFsAccess();
+  dlgMenu.showModal();
+});
+$('mnClose').addEventListener('click', () => dlgMenu.close());
+$('mnSaveNew').addEventListener('click', () => { dlgMenu.close(); saveProjectFile(true); });
+$('mnSaveFolder').addEventListener('click', async () => {
+  dlgMenu.close();
+  const d = await st.setSaveDir();
+  if (d) toast(`저장 폴더: ${d.name}`);
+});
+$('mnClearMarks').addEventListener('click', () => {
+  if (!confirm('모든 컷의 "수정" 표시를 지울까요? (그림·메모는 그대로)')) return;
+  for (const c of project.cuts) c.modified = false;
+  dlgMenu.close();
+  renderCuts();
+  fillCutInfo();
+  scheduleSave();
+});
+$('mnNew').addEventListener('click', async () => {
+  if (!confirm('새 프로젝트를 시작할까요?\n앱 안의 지금 작업이 지워집니다. 필요하면 먼저 💾 저장하세요.')) return;
+  dlgMenu.close();
+  await st.clearAutosave();
+  await setProject(newProject());
+  toast('새 프로젝트');
+});
+$('mnFit').addEventListener('click', () => { dlgMenu.close(); editor.fit(); });
+
+/* ================= 단축키 ================= */
+const typing = () => {
+  const a = document.activeElement as HTMLElement | null;
+  return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'color'].includes((a as HTMLInputElement).type)));
+};
+window.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); saveProjectFile(false); return; }
+  if (typing()) { if (e.key === 'Escape') editor.commitTextEdit(); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? editor.redo() : editor.undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); editor.redo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === 'p' || k === 'b') setTool('pen');
+  else if (k === 'e') setTool('eraser');
+  else if (k === 't') setTool('text');
+  else if (k === 'h') setTool('hand');
+  else if (k === '0') editor.fit();
+  else if (k === ' ') { editor.spaceDown = true; e.preventDefault(); }
+  else if (k === 'delete' || k === 'backspace') editor.deleteSelectedText();
+  else if (k === '[' || k === ']') { sizeIn.value = String(+sizeIn.value + (k === ']' ? 2 : -2)); sizeIn.dispatchEvent(new Event('input')); }
+  else if (k === 'arrowdown' || k === 'arrowup' || k === 'pagedown' || k === 'pageup') {
+    e.preventDefault();
+    const i = project.cuts.findIndex((c) => c.id === project.currentCutId);
+    const n = project.cuts[i + (k === 'arrowdown' || k === 'pagedown' ? 1 : -1)];
+    if (n) selectCut(n.id);
+  }
+});
+window.addEventListener('keyup', (e) => { if (e.key === ' ') editor.spaceDown = false; });
+
+/* ================= 시작 ================= */
+async function setProject(p: Project) {
+  for (const c of project.cuts) if (c.thumbUrl && !p.cuts.includes(c)) URL.revokeObjectURL(c.thumbUrl);
+  project = p;
+  editor.setProject(p);
+  renderProjectHead();
+  renderCuts();
+  fillCutInfo();
+  const first = current() || p.cuts[0];
+  project.currentCutId = '';
+  if (first) await selectCut(first.id);
+  else { await editor.showCut(null); renderLayers(); }
+}
+
+async function start() {
+  try {
+    const s = JSON.parse(localStorage.getItem('sizes') || 'null');
+    if (s) { editor.sizes.pen = s.pen || 6; editor.sizes.eraser = s.eraser || 30; editor.textSize = s.text || 48; }
+  } catch { /* 무시 */ }
+  setColor(localStorage.getItem('color') || '#e53935');
+  setTool('pen');
+  updatePenInfo();
+  if (window.innerWidth < 900) $('side').classList.add('closed');
+  let p: Project | null = null;
+  try { p = await st.loadAutosave(); } catch (e) { console.error(e); toast('이전 작업을 불러오지 못했습니다'); }
+  await setProject(p || newProject());
+  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:' && !import.meta.env.DEV) {
+    navigator.serviceWorker.register('./sw.js').catch(console.error);
+  }
+}
+start();

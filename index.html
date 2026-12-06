@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#e9783c" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <title>콘티 편집기</title>
+</head>
+<body>
+  <header id="topbar">
+    <button id="btnCuts" class="icon" title="컷 목록 열기/닫기">☰</button>
+    <input id="projName" class="projname" title="프로젝트 이름(파일 이름 앞부분)" spellcheck="false" />
+    <span id="projVer" class="ver"></span>
+    <span class="sep"></span>
+    <div class="group" id="tools">
+      <button data-tool="pen" class="tool on" title="펜 (P)">✏️ 펜</button>
+      <button data-tool="eraser" class="tool" title="지우개 (E)">🧽 지우개</button>
+      <button data-tool="text" class="tool" title="글자 (T)">🔤 글자</button>
+      <button data-tool="hand" class="tool" title="화면 이동 (H)">✋ 이동</button>
+    </div>
+    <label class="group sizebox" title="펜·지우개 크기">
+      <span id="sizeDot" class="sizedot"></span>
+      <input id="size" type="range" min="1" max="80" value="6" />
+      <span id="sizeVal">6</span>
+    </label>
+    <div class="group" id="swatches"></div>
+    <input id="color" type="color" value="#e53935" title="색상 고르기" />
+    <span class="sep"></span>
+    <button id="btnUndo" title="실행 취소 (Ctrl+Z)">↶</button>
+    <button id="btnRedo" title="다시 실행 (Ctrl+Y)">↷</button>
+    <select id="compareMode" title="비교 보기">
+      <option value="off">비교 끔</option>
+      <option value="side">나란히 비교</option>
+      <option value="overlay">겹쳐 비교</option>
+    </select>
+    <input id="overlayAlpha" type="range" min="0" max="100" value="50" title="겹쳐 비교 투명도" hidden />
+    <span class="grow"></span>
+    <button id="btnImport" title="이미지·폴더 불러오기">📂 불러오기</button>
+    <button id="btnSave" title="프로젝트 저장 (Ctrl+S)">💾 저장</button>
+    <button id="btnExport" class="accent" title="PNG·PDF 내보내기 / 공유">📤 내보내기</button>
+    <button id="btnMenu" class="icon" title="더 보기">⋯</button>
+    <button id="btnSide" class="icon" title="정보·레이어 패널">☷</button>
+  </header>
+
+  <main id="main">
+    <aside id="cutlist">
+      <div id="cuts"></div>
+      <div class="cutactions">
+        <button id="btnAddCut" title="빈 컷 추가">＋ 빈 컷</button>
+        <button id="btnDupCut" title="현재 컷 복제">복제</button>
+        <button id="btnDelCut" title="현재 컷 삭제">삭제</button>
+      </div>
+    </aside>
+
+    <section id="stage">
+      <div id="comparePane" hidden>
+        <div class="panelabel" id="compareLabel">비교용 이미지</div>
+        <canvas id="cmpCanvas"></canvas>
+      </div>
+      <div id="canvasWrap">
+        <canvas id="view"></canvas>
+        <div id="empty" class="empty">
+          <h2>콘티 편집기</h2>
+          <p>📂 <b>불러오기</b>로 콘티나 3D 레이아웃 PNG를 가져오세요.</p>
+          <p class="dim">예: ABC_EP01_LAY_V02_C001.png → 컷 C001 (같은 컷은 가장 높은 버전만)</p>
+        </div>
+        <div id="zoomInfo" class="zoominfo"></div>
+      </div>
+    </section>
+
+    <aside id="side">
+      <section class="box">
+        <h3>컷 정보</h3>
+        <label class="row">컷 번호 <input id="cutNo" /></label>
+        <label class="row">시간(초) <input id="cutDur" type="number" min="0" step="0.5" /></label>
+        <label class="col">대사 <textarea id="cutDialogue" rows="3"></textarea></label>
+        <label class="col">메모 (고칠 점) <textarea id="cutMemo" rows="4"></textarea></label>
+        <label class="row small"><input id="cutModified" type="checkbox" /> 고친 컷으로 표시</label>
+      </section>
+      <section class="box">
+        <h3>레이어 <span class="grow"></span>
+          <button id="btnAddDraw" class="mini" title="그림 레이어 추가">＋그림</button>
+          <button id="btnAddText" class="mini" title="글자 레이어 추가">＋글자</button>
+        </h3>
+        <div id="layers"></div>
+        <div class="row small">
+          투명도 <input id="layerOpacity" type="range" min="0" max="100" value="100" />
+        </div>
+        <div class="row small layerbtns">
+          <button id="btnLayerUp" class="mini">위로</button>
+          <button id="btnLayerDown" class="mini">아래로</button>
+          <button id="btnLayerClear" class="mini">비우기</button>
+          <button id="btnLayerDel" class="mini">삭제</button>
+        </div>
+        <label class="row small"><input id="baseVisible" type="checkbox" checked /> 원본 이미지 보이기</label>
+      </section>
+      <section class="box">
+        <h3>입력</h3>
+        <label class="row small"><input id="fingerDraw" type="checkbox" /> 손가락으로도 그리기</label>
+        <p class="dim small" id="penInfo">S펜을 쓰면 손가락·손바닥은 자동으로 화면 이동만 합니다.</p>
+      </section>
+    </aside>
+  </main>
+
+  <!-- 글자 편집 패널 -->
+  <div id="textPanel" class="floating" hidden>
+    <textarea id="textInput" rows="3" placeholder="글자를 입력하세요"></textarea>
+    <div class="row small">
+      크기 <input id="textSize" type="range" min="8" max="200" value="48" /> <span id="textSizeVal">48</span>
+    </div>
+    <div class="row small">
+      <button id="textDone" class="accent">완료</button>
+      <button id="textDelete">삭제</button>
+    </div>
+  </div>
+
+  <!-- 불러오기 -->
+  <dialog id="dlgImport">
+    <h3>불러오기</h3>
+    <div class="col">
+      <b>어디에 넣을까요?</b>
+      <label><input type="radio" name="impTarget" value="base" checked /> 편집할 원본 (컷 그림)</label>
+      <label><input type="radio" name="impTarget" value="ref" /> 비교용 참고 (예: 3D 레이아웃)</label>
+      <p class="dim small">파일 이름의 컷 번호(C001, v7_001 등)로 컷을 맞춥니다. 없는 컷은 새로 만듭니다. *_COMPARE.png 는 건너뜁니다.</p>
+    </div>
+    <div class="row wrap">
+      <button id="impFolder">📁 폴더 고르기</button>
+      <button id="impFiles">🖼 이미지 파일 고르기</button>
+      <button id="impProject">📦 프로젝트 파일(.ddsb) 열기</button>
+    </div>
+    <div class="row end"><button id="impClose">닫기</button></div>
+  </dialog>
+
+  <!-- 내보내기 -->
+  <dialog id="dlgExport">
+    <h3>내보내기 · 공유</h3>
+    <div class="col">
+      <b>범위</b>
+      <label><input type="radio" name="expScope" value="current" checked /> 현재 컷</label>
+      <label><input type="radio" name="expScope" value="modified" /> 고친 컷만 (<span id="expModCount">0</span>개)</label>
+      <label><input type="radio" name="expScope" value="all" /> 전체 컷</label>
+    </div>
+    <div class="col">
+      <b>형식</b>
+      <label><input type="radio" name="expFmt" value="png" checked /> PNG (컷마다 한 장)</label>
+      <label><input type="radio" name="expFmt" value="pdf6" /> PDF 콘티 시트 (한 쪽에 6컷)</label>
+      <label><input type="radio" name="expFmt" value="pdf1" /> PDF (한 쪽에 1컷, 크게)</label>
+      <label><input type="radio" name="expFmt" value="ddsb" /> 프로젝트 파일 (.ddsb)</label>
+      <label class="small"><input id="expNotes" type="checkbox" checked /> 그림 아래에 컷 번호·대사·메모 넣기 (AI에 보낼 때 추천)</label>
+    </div>
+    <div class="row wrap">
+      <button id="expShare" class="accent">📲 공유 (Claude·ChatGPT 앱 등)</button>
+      <button id="expSave">💾 파일로 저장</button>
+      <button id="expCopy">📋 메모 글만 복사</button>
+    </div>
+    <p id="expStatus" class="dim small"></p>
+    <div class="row end"><button id="expClose">닫기</button></div>
+  </dialog>
+
+  <!-- 더 보기 -->
+  <dialog id="dlgMenu">
+    <h3>더 보기</h3>
+    <div class="col">
+      <button id="mnSaveNew">💾 새 버전으로 저장 (Vxx+1)</button>
+      <button id="mnSaveFolder">📁 저장 폴더 바꾸기 (PC)</button>
+      <button id="mnClearMarks">✔ 모든 "고친 컷" 표시 지우기</button>
+      <button id="mnNew">🗑 새 프로젝트 시작 (현재 작업 지움)</button>
+      <button id="mnFit">🔍 화면에 맞추기 (0)</button>
+    </div>
+    <p class="dim small" id="mnInfo"></p>
+    <div class="row end"><button id="mnClose">닫기</button></div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busyText">처리 중…</span></div>
+
+  <input id="fileImages" type="file" accept="image/*" multiple hidden />
+  <input id="fileProject" type="file" accept=".ddsb,.zip,application/zip,application/octet-stream" hidden />
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

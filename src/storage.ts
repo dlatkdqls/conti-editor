@@ -1,0 +1,245 @@
+// 저장: 앱 안 자동 저장(IndexedDB), 프로젝트 파일(.ddsb = zip), PC 폴더 쓰기
+import { zip, unzip, strToU8, strFromU8, type Zippable } from 'fflate';
+import type { Cut, DrawLayer, Layer, Project } from './model';
+
+/* ---------------- IndexedDB ---------------- */
+let dbp: Promise<IDBDatabase> | null = null;
+function db(): Promise<IDBDatabase> {
+  if (!dbp) {
+    dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('conti-editor', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+  }
+  return dbp;
+}
+async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction('kv', mode);
+    const r = fn(t.objectStore('kv'));
+    let val: T | undefined;
+    if (r) r.onsuccess = () => { val = r.result; };
+    t.oncomplete = () => res(val);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error);
+  });
+}
+export const kvGet = <T>(k: string) => tx<T>('readonly', (s) => s.get(k) as IDBRequest<T>);
+export const kvSet = (k: string, v: unknown) => tx('readwrite', (s) => { s.put(v, k); });
+export const kvDel = (k: string) => tx('readwrite', (s) => { s.delete(k); });
+
+/* ---------------- 그림 레이어 → PNG ---------------- */
+export function canvasToBlob(c: HTMLCanvasElement, type = 'image/png', q?: number): Promise<Blob> {
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('그림 변환 실패'))), type, q));
+}
+
+export async function flushLayer(l: DrawLayer): Promise<void> {
+  if (!l.canvas || l.rev === l.savedRev) return;
+  const rev = l.rev;
+  const b = await canvasToBlob(l.canvas);
+  l.blob = b;
+  l.savedRev = rev;
+}
+
+export async function flushProject(p: Project): Promise<void> {
+  for (const c of p.cuts) for (const l of c.layers) if (l.kind === 'draw') await flushLayer(l);
+}
+
+/* ---------------- 직렬화 ---------------- */
+interface BlobRef { key: string; blob: Blob }
+
+function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
+  const blobs: BlobRef[] = [];
+  const ref = (key: string, b: Blob | null) => {
+    if (!b) return null;
+    blobs.push({ key, blob: b });
+    return key;
+  };
+  const cuts = p.cuts.map((c) => ({
+    id: c.id, no: c.no, w: c.w, h: c.h,
+    base: ref(c.id + '.base', c.base), baseName: c.baseName,
+    ref: ref(c.id + '.ref', c.ref), refName: c.refName,
+    thumb: ref(c.id + '.thumb', c.thumb),
+    baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
+    memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified,
+    layers: c.layers.map((l) =>
+      l.kind === 'draw'
+        ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.layer', l.blob) }
+        : { id: l.id, kind: 'text', name: l.name, visible: l.visible, opacity: l.opacity, items: l.items },
+    ),
+  }));
+  return {
+    json: { format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, currentCutId: p.currentCutId, cuts },
+    blobs,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
+  if (!j || j.format !== 'ddsb') throw new Error('콘티 편집기 프로젝트 파일이 아닙니다');
+  const cuts: Cut[] = (j.cuts || []).map((c: any) => {
+    const layers: Layer[] = (c.layers || []).map((l: any) =>
+      l.kind === 'draw'
+        ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: l.blob ? getBlob(l.blob) : null, canvas: null, rev: 0, savedRev: 0 }
+        : { id: l.id, kind: 'text', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, items: l.items || [] },
+    );
+    const thumb = c.thumb ? getBlob(c.thumb) : null;
+    return {
+      id: c.id, no: c.no, w: c.w, h: c.h,
+      base: c.base ? getBlob(c.base) : null, baseName: c.baseName || '',
+      ref: c.ref ? getBlob(c.ref) : null, refName: c.refName || '',
+      thumb, thumbUrl: thumb ? URL.createObjectURL(thumb) : '',
+      baseVisible: c.baseVisible !== false,
+      layers, activeLayerId: c.activeLayerId || layers[0]?.id || '',
+      memo: c.memo || '', dialogue: c.dialogue || '', duration: c.duration ?? 3, modified: !!c.modified,
+    } as Cut;
+  });
+  return { name: j.name || 'CONTI_STB', version: j.version || 1, cuts, currentCutId: j.currentCutId || cuts[0]?.id || '' };
+}
+
+/* ---------------- 앱 안 자동 저장 ---------------- */
+const saved = new Map<string, Blob>(); // 이미 IDB에 들어간 blob
+
+export async function autosave(p: Project): Promise<void> {
+  await flushProject(p);
+  const { json, blobs } = serialize(p);
+  const live = new Set<string>();
+  for (const { key, blob } of blobs) {
+    live.add(key);
+    if (saved.get(key) !== blob) {
+      await kvSet('blob:' + key, blob);
+      saved.set(key, blob);
+    }
+  }
+  for (const k of [...saved.keys()]) {
+    if (!live.has(k)) { await kvDel('blob:' + k); saved.delete(k); }
+  }
+  await kvSet('project', json);
+}
+
+export async function loadAutosave(): Promise<Project | null> {
+  const j = await kvGet<any>('project');
+  if (!j) return null;
+  const blobs = new Map<string, Blob>();
+  const keys: string[] = [];
+  for (const c of j.cuts || []) {
+    for (const k of [c.base, c.ref, c.thumb]) if (k) keys.push(k);
+    for (const l of c.layers || []) if (l.blob) keys.push(l.blob);
+  }
+  for (const k of keys) {
+    const b = await kvGet<Blob>('blob:' + k);
+    if (b) { blobs.set(k, b); saved.set(k, b); }
+  }
+  return deserialize(j, (k) => blobs.get(k) || null);
+}
+
+export async function clearAutosave(): Promise<void> {
+  for (const k of [...saved.keys()]) await kvDel('blob:' + k);
+  saved.clear();
+  await kvDel('project');
+}
+
+/* ---------------- .ddsb 파일 ---------------- */
+const extOf = (b: Blob) => (b.type === 'image/jpeg' ? 'jpg' : b.type === 'image/webp' ? 'webp' : 'png');
+const mimeOf = (name: string) => (/\.jpe?g$/i.test(name) ? 'image/jpeg' : /\.webp$/i.test(name) ? 'image/webp' : 'image/png');
+
+export async function projectToFile(p: Project): Promise<Blob> {
+  await flushProject(p);
+  const { json, blobs } = serialize(p);
+  const files: Zippable = {};
+  // 파일 안에서는 키를 경로로 바꾼다
+  const pathOf = new Map<string, string>();
+  for (const { key, blob } of blobs) {
+    const path = `blobs/${key}.${extOf(blob)}`;
+    pathOf.set(key, path);
+    files[path] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+  }
+  const j = JSON.parse(JSON.stringify(json), (_k, v) => (typeof v === 'string' && pathOf.has(v) ? pathOf.get(v) : v));
+  files['project.json'] = [strToU8(JSON.stringify(j, null, 1)), { level: 6 }];
+  const data = await new Promise<Uint8Array>((res, rej) => zip(files, (e, d) => (e ? rej(e) : res(d))));
+  return new Blob([data as BlobPart], { type: 'application/zip' });
+}
+
+export async function projectFromFile(f: Blob): Promise<Project> {
+  const buf = new Uint8Array(await f.arrayBuffer());
+  const files = await new Promise<Record<string, Uint8Array>>((res, rej) => unzip(buf, (e, d) => (e ? rej(e) : res(d))));
+  const pj = files['project.json'];
+  if (!pj) throw new Error('project.json 이 없습니다');
+  const j = JSON.parse(strFromU8(pj));
+  return deserialize(j, (path) => (files[path] ? new Blob([files[path] as BlobPart], { type: mimeOf(path) }) : null));
+}
+
+/* ---------------- PC 폴더 (File System Access) ---------------- */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type DirHandle = any;
+export const hasFsAccess = (): boolean => 'showDirectoryPicker' in window;
+
+export async function pickDir(id: string, mode: 'read' | 'readwrite'): Promise<DirHandle | null> {
+  try {
+    return await (window as any).showDirectoryPicker({ id, mode });
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') return null;
+    throw e;
+  }
+}
+
+export async function ensurePerm(h: DirHandle, mode: 'read' | 'readwrite'): Promise<boolean> {
+  if ((await h.queryPermission?.({ mode })) === 'granted') return true;
+  return (await h.requestPermission?.({ mode })) === 'granted';
+}
+
+export async function getSaveDir(ask: boolean): Promise<DirHandle | null> {
+  let h = await kvGet<DirHandle>('handle:saveDir');
+  if (h && (await ensurePerm(h, 'readwrite'))) return h;
+  if (!ask) return null;
+  h = await pickDir('conti-save', 'readwrite');
+  if (h) await kvSet('handle:saveDir', h);
+  return h;
+}
+
+export async function setSaveDir(): Promise<DirHandle | null> {
+  const h = await pickDir('conti-save', 'readwrite');
+  if (h) await kvSet('handle:saveDir', h);
+  return h;
+}
+
+export async function listNames(dir: DirHandle): Promise<string[]> {
+  const out: string[] = [];
+  for await (const [name, h] of dir.entries()) if (h.kind === 'file') out.push(name);
+  return out;
+}
+
+export async function fileExists(dir: DirHandle, name: string): Promise<boolean> {
+  try { await dir.getFileHandle(name); return true; } catch { return false; }
+}
+
+export async function writeFile(dir: DirHandle, name: string, blob: Blob): Promise<void> {
+  const fh = await dir.getFileHandle(name, { create: true });
+  const w = await fh.createWritable();
+  await w.write(blob);
+  await w.close();
+}
+
+export async function readDirFiles(dir: DirHandle): Promise<File[]> {
+  const out: File[] = [];
+  for await (const [, h] of dir.entries()) if (h.kind === 'file') out.push(await h.getFile());
+  return out;
+}
+
+/* ---------------- 내려받기·공유 ---------------- */
+export function download(blob: Blob, name: string): void {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+export function canShareFiles(files: File[]): boolean {
+  return !!navigator.canShare && navigator.canShare({ files });
+}
