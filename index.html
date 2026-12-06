@@ -378,8 +378,16 @@
         <input id="vidW" type="number" min="16" max="3840" step="2" value="1600" style="width:80px" /> ×
         <input id="vidH" type="number" min="16" max="2160" step="2" value="900" style="width:80px" />
       </span>
+      <label class="row small">용도
+        <select id="vidMode">
+          <option value="review">🔎 검토용 — 아래 띠에 샷 번호·프레임 코드</option>
+          <option value="ai">🤖 AI용 — 글자 없는 그림 + 샷 목록·자막 파일</option>
+          <option value="both">🔎+🤖 둘 다 한 번에</option>
+          <option value="old">예전 방식 — 그림 위에 번호·자막</option>
+        </select>
+      </label>
       <label class="small"><input id="vidSubs" type="checkbox" checked /> 대사 자막 넣기</label>
-      <label class="small"><input id="vidLabel" type="checkbox" checked /> 왼쪽 위에 컷 번호</label>
+      <label class="small"><input id="vidLabel" type="checkbox" checked /> 샷(컷) 번호 넣기</label>
       <label class="small"><input id="vidSound" type="checkbox" checked /> 컷 사운드 넣기</label>
       <p class="dim small" id="vidInfo"></p>
     </div>

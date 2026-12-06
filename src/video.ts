@@ -1,6 +1,6 @@
 // 영상(MP4) 내보내기: 컷마다 정한 시간대로 그림을 넣고, 컷 사운드를 섞는다
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import type { AudioClip, Cut, VideoClip } from './model';
+import { camMoveShort, STATUS_LABEL, transText, type AudioClip, type Cut, type VideoClip } from './model';
 import { FONT, wrapLines, type Bg } from './render';
 import { ImgCache, isStatic, layoutCuts, paintAt, VideoPool } from './frames';
 
@@ -16,6 +16,117 @@ export interface VideoOpts {
   bgmVol?: number;
   clips?: AudioClip[]; // 자유 배치 사운드 클립 (끈 트랙은 빼고 넘긴다)
   vclips?: VideoClip[]; // 겹치는 동영상 (끈 트랙은 빼고 넘긴다)
+  /** 검토용: 그림 아래 검은 띠에 샷 번호·프레임 코드·자막 (그림 위에는 아무것도 안 쓴다) */
+  band?: boolean;
+}
+
+/** 검토용 띠 높이 (짝수) */
+export const bandH = (h: number): number => Math.max(40, Math.round((h * 0.1) / 2) * 2);
+
+/** 프레임 → 타임코드 HH:MM:SS:FF */
+export function tcOf(f: number, fps: number): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  const ff = f % fps, s = Math.floor(f / fps);
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(ff)}`;
+}
+
+/** 컷마다 프레임 수·시작 프레임·샷 시작/길이 (영상 내보내기와 같은 반올림) */
+function frameTable(cuts: Cut[], fps: number) {
+  const n = cuts.map((c) => Math.max(1, Math.round(durOf(c) * fps)));
+  const start: number[] = [];
+  const shotStart: number[] = [], shotLen: number[] = [], shotPanels: number[] = [];
+  let f = 0;
+  cuts.forEach((c, i) => {
+    start.push(f);
+    if (i > 0 && cuts[i - 1].no === c.no) { shotStart.push(shotStart[i - 1]); }
+    else shotStart.push(f);
+    f += n[i];
+  });
+  // 샷 길이·패널 수
+  for (let i = 0; i < cuts.length;) {
+    let j = i;
+    while (j + 1 < cuts.length && cuts[j + 1].no === cuts[i].no) j++;
+    const len = start[j] + n[j] - start[i];
+    for (let k = i; k <= j; k++) { shotLen[k] = len; shotPanels[k] = j - i + 1; }
+    i = j + 1;
+  }
+  return { n, start, shotStart, shotLen, shotPanels, total: f };
+}
+
+/** 검토용 띠: 샷 번호 · 샷 안 프레임 · (패널 안 프레임) · 타임코드 · 대사 */
+function drawBand(g: CanvasRenderingContext2D, o: VideoOpts, bh: number, c: Cut, gf: number, shotF: number, shotN: number, cutF: number, cutN: number, panels: number): void {
+  const y0 = o.h;
+  g.fillStyle = '#000';
+  g.fillRect(0, y0, o.w, bh);
+  const dia = o.subs ? c.dialogue.trim().replace(/\s+/g, ' ') : '';
+  const fs = Math.round(bh * (dia ? 0.3 : 0.42));
+  const pad = Math.round(bh * 0.25);
+  const ly = y0 + (dia ? bh * 0.08 : (bh - fs) / 2);
+  g.textBaseline = 'top';
+  // 왼쪽: 샷 번호 + 샷 안 프레임
+  let x = pad;
+  if (o.label) {
+    g.font = `bold ${fs}px ${FONT}`;
+    g.fillStyle = '#ffd54f';
+    const t = c.tag || c.no;
+    g.fillText(t, x, ly);
+    x += g.measureText(t).width + fs * 0.8;
+  }
+  g.font = `${fs}px ${FONT}`;
+  g.fillStyle = '#fff';
+  const sf = `샷 ${String(shotF + 1).padStart(String(shotN).length, '0')}/${shotN}f`;
+  g.fillText(sf, x, ly);
+  x += g.measureText(sf).width + fs * 0.8;
+  if (panels > 1) { g.fillStyle = '#9ad'; g.fillText(`패널 ${cutF + 1}/${cutN}f`, x, ly); }
+  // 오른쪽: 타임코드 · 전체 프레임
+  g.font = `bold ${fs}px Consolas, "Courier New", monospace`;
+  g.fillStyle = '#fff';
+  const tc = `${tcOf(gf, o.fps)}  #${String(gf).padStart(5, '0')}`;
+  g.fillText(tc, o.w - pad - g.measureText(tc).width, ly);
+  // 아래 줄: 대사
+  if (dia) {
+    const f2 = Math.round(bh * 0.3);
+    g.font = `${f2}px ${FONT}`;
+    g.fillStyle = '#ddd';
+    let t = dia;
+    const maxW = o.w - pad * 2;
+    if (g.measureText(t).width > maxW) { while (t.length > 1 && g.measureText(t + '…').width > maxW) t = t.slice(0, -1); t += '…'; }
+    g.fillText(t, pad, y0 + bh * 0.55);
+  }
+}
+
+/** AI용과 함께 내보내는 파일: 샷 목록(CSV)·샷 번호 자막·대사 자막(SRT) */
+export function shotListFiles(cuts: Cut[], fps: number, name: string): File[] {
+  const ft = frameTable(cuts, fps);
+  const q = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const head = ['순번', '샷', '패널', '시작 프레임', '끝 프레임', '프레임 수', '시작 TC', '끝 TC', '길이(초)', '카메라', '전환', '상태', '대사', '메모'];
+  const rows = cuts.map((c, i) => {
+    const a = ft.start[i], n = ft.n[i];
+    const cam = c.cam ? camMoveShort(c.cam.move) || '카메라 움직임' : '';
+    return [i + 1, c.no, c.tag || c.no, a, a + n - 1, n, tcOf(a, fps), tcOf(a + n - 1, fps), (n / fps).toFixed(3), cam, transText(c), c.status ? STATUS_LABEL[c.status] : '', c.dialogue.trim(), c.memo.trim()].map(q).join(',');
+  });
+  const csv = '\ufeff' + [head.map(q).join(','), ...rows].join('\r\n') + '\r\n';
+  const st = (f: number) => {
+    const ms = Math.round((f / fps) * 1000);
+    const p = (v: number, w = 2) => String(v).padStart(w, '0');
+    return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+  };
+  const srt = (pick: (c: Cut) => string) => {
+    let k = 0;
+    const out: string[] = [];
+    cuts.forEach((c, i) => {
+      const t = pick(c);
+      if (!t) return;
+      out.push(String(++k), `${st(ft.start[i])} --> ${st(ft.start[i] + ft.n[i])}`, t, '');
+    });
+    return out.join('\r\n');
+  };
+  const files = [
+    new File([csv], `${name}_샷목록.csv`, { type: 'text/csv' }),
+    new File([srt((c) => `${c.tag || c.no}`)], `${name}_샷번호.srt`, { type: 'application/x-subrip' }),
+  ];
+  if (cuts.some((c) => c.dialogue.trim())) files.push(new File([srt((c) => c.dialogue.trim())], `${name}_대사.srt`, { type: 'application/x-subrip' }));
+  return files;
 }
 
 const durOf = (c: Cut): number => (c.duration > 0 ? c.duration : 1);
@@ -95,13 +206,15 @@ async function cutAudio(c: Cut, frames: number): Promise<AudioBuffer | null> {
 
 export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: string) => void): Promise<Blob> {
   if (!canEncodeVideo()) throw new Error('이 브라우저는 영상 만들기를 지원하지 않습니다 (크롬 최신판을 써 주세요)');
-  const vcodec = await pickVideoCodec(o.w, o.h, o.fps);
+  const bh = o.band ? bandH(o.h) : 0;
+  const H2 = o.h + bh; // 검토용은 그림 아래에 띠를 붙인다
+  const vcodec = await pickVideoCodec(o.w, H2, o.fps);
   const hasSound = (o.sound && cuts.some((c) => c.sound)) || !!o.bgm || !!o.clips?.length;
   const acodec = hasSound ? await pickAudioCodec() : null;
 
   const muxer = new Muxer({
     target: new ArrayBufferTarget(),
-    video: { codec: 'avc', width: o.w, height: o.h, frameRate: o.fps },
+    video: { codec: 'avc', width: o.w, height: H2, frameRate: o.fps },
     ...(acodec ? { audio: { codec: acodec.mux, numberOfChannels: 2, sampleRate: SR } } : {}),
     fastStart: 'in-memory',
     firstTimestampBehavior: 'offset',
@@ -109,14 +222,19 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
 
   let err: unknown = null;
   const venc = new VideoEncoder({ output: (ch, meta) => muxer.addVideoChunk(ch, meta), error: (e) => { err = e; } });
-  venc.configure({ codec: vcodec, width: o.w, height: o.h, bitrate: Math.round(o.w * o.h * o.fps * 0.08), framerate: o.fps });
+  venc.configure({ codec: vcodec, width: o.w, height: H2, bitrate: Math.round(o.w * H2 * o.fps * 0.08), framerate: o.fps });
   const aenc = acodec ? new AudioEncoder({ output: (ch, meta) => muxer.addAudioChunk(ch, meta), error: (e) => { err = e; } }) : null;
   aenc?.configure({ codec: acodec!.enc, sampleRate: SR, numberOfChannels: 2, bitrate: 128000 });
 
   const cv = document.createElement('canvas');
   cv.width = o.w;
-  cv.height = o.h;
+  cv.height = H2;
   const g = cv.getContext('2d')!;
+  const ft = frameTable(cuts, o.fps);
+  // 검토용: 멈춘 구간은 그림만 기억해 두고 띠(프레임 코드)만 새로 그린다
+  const pic = bh ? document.createElement('canvas') : null;
+  if (pic) { pic.width = o.w; pic.height = o.h; }
+  let picCut = -1;
   const { starts } = layoutCuts(cuts);
   const cache = new ImgCache(o.bg, Math.round(Math.max(o.w, o.h) * 1.2), 4);
   let hold: VideoFrame | null = null, holdCut = -1;
@@ -164,6 +282,19 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
       const key = k === 0 || (fi + k) % (o.fps * 2) === 0;
       // 카메라·전환·키가 없는 구간은 앞 프레임을 그대로 다시 쓴다
       const still = isStatic(cuts, ci, tt, starts[ci] + tt, o.vclips);
+      if (bh) {
+        if (still && picCut === ci) g.drawImage(pic!, 0, 0);
+        else {
+          await paintAt(g, o.w, o.h, cuts, starts, starts[ci] + tt, cache, o.vclips?.length ? { vclips: o.vclips, pool, mode: 'exact', sound: false } : undefined);
+          if (still) { const pg = pic!.getContext('2d')!; pg.clearRect(0, 0, o.w, o.h); pg.drawImage(cv, 0, 0, o.w, o.h, 0, 0, o.w, o.h); picCut = ci; }
+        }
+        const gf = ft.start[ci] + k;
+        drawBand(g, o, bh, c, gf, gf - ft.shotStart[ci], ft.shotLen[ci], k, n, ft.shotPanels[ci]);
+        const f = new VideoFrame(cv, { timestamp: ts });
+        venc.encode(f, { keyFrame: key });
+        f.close();
+        continue;
+      }
       if (still && hold && holdCut === ci) {
         const f = new VideoFrame(hold, { timestamp: ts });
         venc.encode(f, { keyFrame: key });

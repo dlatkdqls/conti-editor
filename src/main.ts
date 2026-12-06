@@ -6,7 +6,7 @@ import { guessProjectName, pickLatest } from './importer';
 import { compositeCut, type Bg } from './render';
 import { BRUSHES, BRUSH_KINDS, type BrushKind } from './brushes';
 import { Player, durOf, fmtTime } from './player';
-import { exportVideo, canEncodeVideo } from './video';
+import { exportVideo, canEncodeVideo, bandH, shotListFiles } from './video';
 import { AudioSync, ImgCache, VideoPool, drawWave, idxAt, layoutCuts, paintAt } from './frames';
 import { KeyGraph } from './keygraph';
 import { baseName, exportPdf, exportPdfTable, exportPngs, notesText } from './exporter';
@@ -2849,7 +2849,12 @@ function vidSize(): [number, number] {
   const [w, h] = v.split('x').map(Number);
   return [w, h];
 }
-function vidKey() { return [vidSize().join('x'), ...['vidSubs', 'vidLabel', 'vidSound'].map((id) => $<HTMLInputElement>(id).checked)].join(','); }
+function vidKey() { return [vidSize().join('x'), $<HTMLSelectElement>('vidMode').value, ...['vidSubs', 'vidLabel', 'vidSound'].map((id) => $<HTMLInputElement>(id).checked)].join(','); }
+{
+  const m = $<HTMLSelectElement>('vidMode');
+  m.value = localStorage.getItem('vidMode') || 'review';
+  m.addEventListener('change', () => { localStorage.setItem('vidMode', m.value); prepared = null; $('expStatus').textContent = ''; });
+}
 function renderVidOpts() {
   const mp4 = radio('expFmt') === 'mp4';
   $('vidOpts').hidden = !mp4;
@@ -2859,8 +2864,13 @@ function renderVidOpts() {
   const cuts = scopeCuts();
   const sec = cuts.reduce((t, c) => t + durOf(c), 0);
   const snd = cuts.filter((c) => c.sound).length;
+  const mode = $<HTMLSelectElement>('vidMode').value;
+  const [vw, vh] = vidSize();
+  const modeInfo = mode === 'old' ? '' : mode === 'ai'
+    ? '🤖 그림에 글자를 하나도 넣지 않고, 샷 목록(CSV)·샷 번호 자막·대사 자막(SRT)을 함께 저장합니다. '
+    : `🔎 검토용은 그림 아래에 띠가 붙어 ${vw}×${vh + bandH(vh)} 크기가 됩니다${mode === 'both' ? ' · AI용 영상과 파일도 함께 만듭니다(시간 두 배)' : ''}. `;
   $('vidInfo').textContent = canEncodeVideo()
-    ? `${cuts.length}컷 · ${fmtTime(sec, fpsOf())} · ${fpsOf()}fps · 소리 있는 컷 ${snd}개${project.bgm ? (cuts.length === project.cuts.length ? ' · 전체 음악 포함' : ' · 전체 음악은 "모든 컷"일 때만 들어갑니다') : ''}. 긴 영상은 만드는 데 몇 분 걸릴 수 있어요.`
+    ? modeInfo + `${cuts.length}컷 · ${fmtTime(sec, fpsOf())} · ${fpsOf()}fps · 소리 있는 컷 ${snd}개${project.bgm ? (cuts.length === project.cuts.length ? ' · 전체 음악 포함' : ' · 전체 음악은 "모든 컷"일 때만 들어갑니다') : ''}. 긴 영상은 만드는 데 몇 분 걸릴 수 있어요.`
     : '이 브라우저는 영상 만들기를 지원하지 않습니다. 크롬 최신판을 써 주세요.';
 }
 document.querySelectorAll('#dlgExport input, #dlgExport select').forEach((i) => i.addEventListener('change', renderVidOpts));
@@ -2879,7 +2889,8 @@ async function buildExport(): Promise<File[] | null> {
   const prog = (i: number) => busy(true, `만드는 중… ${Math.min(i + 1, cuts.length)}/${cuts.length}`);
   if (fmt === 'mp4') {
     const [w, h] = vidSize();
-    const blob = await exportVideo(cuts, {
+    const mode = $<HTMLSelectElement>('vidMode').value;
+    const opts: Parameters<typeof exportVideo>[1] = {
       w, h, fps: fpsOf(), bg: exportBg(),
       subs: $<HTMLInputElement>('vidSubs').checked, label: $<HTMLInputElement>('vidLabel').checked, sound: $<HTMLInputElement>('vidSound').checked && !project.mute?.snd,
       // 전체 음악은 모든 컷을 내보낼 때만 깐다 (일부만 내보내면 박자가 어긋나서)
@@ -2890,8 +2901,24 @@ async function buildExport(): Promise<File[] | null> {
         ...(project.vclips || []).filter((k) => k.audio && !project.mute?.vtr?.[k.track]).map((k) => ({ id: k.id, blob: k.blob, name: k.name, start: k.start, track: -1, offset: k.offset, len: k.len, vol: k.vol })),
       ] : [],
       vclips: cuts.length === project.cuts.length ? (project.vclips || []).filter((k) => !project.mute?.vtr?.[k.track]) : [],
-    }, (m) => busy(true, m));
-    return [new File([blob], `${baseName(project)}_${w}x${h}.mp4`, { type: 'video/mp4' })];
+    };
+    const name = baseName(project);
+    if (mode === 'old') {
+      const blob = await exportVideo(cuts, opts, (m) => busy(true, m));
+      return [new File([blob], `${name}_${w}x${h}.mp4`, { type: 'video/mp4' })];
+    }
+    const files: File[] = [];
+    if (mode === 'review' || mode === 'both') {
+      const blob = await exportVideo(cuts, { ...opts, band: true }, (m) => busy(true, (mode === 'both' ? '[1/2 검토용] ' : '') + m));
+      files.push(new File([blob], `${name}_검토용_${w}x${h + bandH(h)}.mp4`, { type: 'video/mp4' }));
+    }
+    if (mode === 'ai' || mode === 'both') {
+      // AI용: 그림 위에 글자 없이. 샷 정보는 따로 파일로
+      const blob = await exportVideo(cuts, { ...opts, label: false, subs: false, band: false }, (m) => busy(true, (mode === 'both' ? '[2/2 AI용] ' : '') + m));
+      files.push(new File([blob], `${name}_AI용_${w}x${h}.mp4`, { type: 'video/mp4' }));
+      files.push(...shotListFiles(cuts, fpsOf(), name));
+    }
+    return files;
   }
   if (fmt === 'png') return exportPngs(project, cuts, notes, prog, exportBg());
   if (fmt === 'pdftable') return [await exportPdfTable(project, cuts, prog, exportBg())];
