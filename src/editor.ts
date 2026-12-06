@@ -40,6 +40,8 @@ export interface EditorEvents {
   pick: (hex: string) => void;
   shape?: (name: string) => void;
   lasso?: (active: boolean) => void;
+  /** 우클릭으로 객체를 골랐을 때 (null = 빈 곳) */
+  picked?: (l: Layer | null) => void;
   /** 오브젝트 키가 바뀌었을 때 */
   keys?: () => void;
   /** 올가미로 떼어 낸 부분을 오브젝트로 만들었을 때 */
@@ -133,7 +135,7 @@ export class Editor {
   private scratch = document.createElement('canvas');
   /** 반투명 붓은 여기에 진하게 그려 두고, 화면·레이어에는 투명도를 줘서 얹는다 (획이 길어져도 느려지지 않게) */
   private strokeBuf = document.createElement('canvas');
-  private panDrag: { id: number; x: number; y: number; ox: number; oy: number } | null = null;
+  private panDrag: { id: number; x: number; y: number; ox: number; oy: number; rc?: boolean; p?: { x: number; y: number } } | null = null;
   private penDown = false;
   private textDrag: { id: number; item: TextItem; layer: TextLayer; dx: number; dy: number; before: TextItem[]; moved: boolean; sx: number; sy: number } | null = null;
 
@@ -541,7 +543,8 @@ export class Editor {
       if (!fingerDraws || this.tool === 'hand') { this.startGesture(); return; }
     }
     if (type === 'mouse' && (e.button === 1 || e.button === 2 || this.tool === 'hand' || this.spaceDown)) {
-      this.panDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: this.ox, oy: this.oy };
+      // 우클릭: 끌면 화면 이동, 그냥 떼면 그 자리 객체 고르기
+      this.panDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: this.ox, oy: this.oy, rc: e.button === 2, p: this.toCut(e) };
       this.capture(e.pointerId);
       return;
     }
@@ -627,7 +630,12 @@ export class Editor {
         else this.startGesture();
       }
     }
-    if (this.panDrag && this.panDrag.id === e.pointerId) { this.panDrag = null; return; }
+    if (this.panDrag && this.panDrag.id === e.pointerId) {
+      const d = this.panDrag;
+      this.panDrag = null;
+      if (d.rc && d.p && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) { this.ox = d.ox; this.oy = d.oy; this.selectAt(d.p); }
+      return;
+    }
     if (this.imgDrag && this.imgDrag.id === e.pointerId) {
       const d = this.imgDrag;
       this.imgDrag = null;
@@ -1620,6 +1628,16 @@ export class Editor {
     this.contentChanged();
     return true;
   }
+  /** 그래프 창에서 키를 고친 뒤 (before = 고치기 전 키) */
+  editKeys(l: ImageLayer, before: ObjKey[]) {
+    const after = (l.keys || []).map((k) => ({ ...k }));
+    if (JSON.stringify(after) === JSON.stringify(before)) return;
+    const g = { ...geo(l), op: l.opacity };
+    this.push({ t: 'keys', layer: l, before, after, gb: g, ga: g });
+    this.setKeyTime(this.keyT);
+    this.ev.keys?.();
+    this.contentChanged();
+  }
   /** 키 오브젝트 투명도를 바꾼 뒤 */
   autoKey(l: ImageLayer, prevOp: number) {
     if (l.keys?.length) this.setKey(l, { ...geo(l), op: prevOp });
@@ -1881,6 +1899,73 @@ export class Editor {
   }
 
   private rotHandleDist() { return 34 / this.scale; }
+
+  /** 그 자리에 실제로 그려진 맨 위 객체(레이어)를 고른다 */
+  selectAt(p: { x: number; y: number }) {
+    const c = this.cut;
+    if (!c) return;
+    const probe = document.createElement('canvas');
+    probe.width = probe.height = 1;
+    const pg = probe.getContext('2d', { willReadFrequently: true })!;
+    const solid = (src: CanvasImageSource, sx: number, sy: number) => {
+      pg.clearRect(0, 0, 1, 1);
+      pg.drawImage(src, sx, sy, 1, 1, 0, 0, 1, 1);
+      return pg.getImageData(0, 0, 1, 1).data[3] > 12;
+    };
+    const R = 6 / this.scale; // 가는 선도 잡히게 둘레를 조금 본다
+    const near = (fn: (x: number, y: number) => boolean) => {
+      for (const [dx, dy] of [[0, 0], [R, 0], [-R, 0], [0, R], [0, -R]]) if (fn(p.x + dx, p.y + dy)) return true;
+      return false;
+    };
+    for (let i = c.layers.length - 1; i >= 0; i--) {
+      const l = c.layers[i];
+      if (!l.visible) continue;
+      if (l.kind === 'text') {
+        for (let j = l.items.length - 1; j >= 0; j--) {
+          const t = l.items[j];
+          const b = textBox(this.ctx, t);
+          if (p.x >= b.x - 8 && p.x <= b.x + b.w + 8 && p.y >= b.y - 8 && p.y <= b.y + b.h + 8) {
+            c.activeLayerId = l.id;
+            this.selImg = null;
+            this.ev.picked?.(l);
+            this.selText = { item: t, layer: l };
+            this.ev.change('layers');
+            this.render();
+            return;
+          }
+        }
+      } else if (l.kind === 'image') {
+        const bm = this.imgBmp.get(l);
+        const hit = near((x, y) => {
+          const q = this.toLocal(l, { x, y });
+          if (Math.abs(q.x) > l.w / 2 || Math.abs(q.y) > l.h / 2) return false;
+          if (!bm) return true;
+          return solid(bm, Math.floor(((q.x + l.w / 2) / l.w) * bm.width), Math.floor(((q.y + l.h / 2) / l.h) * bm.height));
+        });
+        if (hit) {
+          c.activeLayerId = l.id;
+          this.selText = null;
+          this.ev.picked?.(l);
+          this.selImg = l;
+          this.ev.change('layers');
+          this.render();
+          return;
+        }
+      } else if (l.canvas) {
+        const cv = l.canvas;
+        if (near((x, y) => x >= 0 && y >= 0 && x < cv.width && y < cv.height && solid(cv, Math.floor(x), Math.floor(y)))) {
+          c.activeLayerId = l.id;
+          this.selImg = null;
+          this.selText = null;
+          this.ev.picked?.(l);
+          this.ev.change('layers');
+          this.render();
+          return;
+        }
+      }
+    }
+    this.ev.picked?.(null);
+  }
 
   /** 선택한 이미지의 손잡이: 'rotate' | 'scale' | null */
   private hitHandle(l: ImageLayer, p: { x: number; y: number }, touchy: boolean): 'rotate' | 'scale' | null {

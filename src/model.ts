@@ -42,7 +42,26 @@ export interface ImageLayer extends LayerBase {
 }
 
 /** 오브젝트 키: 그 시점의 위치·크기·회전·투명도 */
-export interface ObjKey { t: number; x: number; y: number; w: number; h: number; rot: number; op: number }
+/** ei·eo: 이즈 인/아웃 세기 0~1 (없으면 오브젝트의 기본 움직임을 따른다) */
+export interface ObjKey { t: number; x: number; y: number; w: number; h: number; rot: number; op: number; ei?: number; eo?: number }
+export const KEY_CH = ['x', 'y', 'w', 'h', 'rot', 'op'] as const;
+/** 기본 이즈 세기: 부드럽게 = 1/3 (스무스스텝과 같다), 일정하게 = 0 */
+export const easeDef = (l: { kease?: 'ease' | 'linear' }) => (l.kease === 'linear' ? 0 : 1 / 3);
+/** 베지어 (0,0)-(x1,0)-(x2,1)-(1,1) 위에서 x → y */
+export function easeK(x: number, x1: number, x2: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const bx = (s: number) => 3 * s * (1 - s) * (1 - s) * x1 + 3 * s * s * (1 - s) * x2 + s * s * s;
+  let lo = 0, hi = 1, s = x;
+  for (let i = 0; i < 30; i++) { s = (lo + hi) / 2; if (bx(s) < x) lo = s; else hi = s; }
+  return 3 * s * s * (1 - s) + s * s * s;
+}
+/** 키 a→b 사이 진행률 k(0~1)를 이즈를 넣어 바꾼다 */
+export function segEase(l: ImageLayer, a: ObjKey, b: ObjKey, k: number): number {
+  const d = easeDef(l);
+  const eo = Math.max(0, Math.min(1, a.eo ?? d)), ei = Math.max(0, Math.min(1, b.ei ?? d));
+  return easeK(k, eo, 1 - ei);
+}
 export type ObjPose = Omit<ObjKey, 't'>;
 
 /** 키 사이를 이어서 t초의 모습 */
@@ -50,14 +69,15 @@ export function poseAt(l: ImageLayer, t: number): ObjPose {
   const ks = l.keys || [];
   const cur: ObjPose = { x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, op: l.opacity };
   if (!ks.length) return cur;
-  if (t <= ks[0].t) return { ...ks[0] };
+  const pick = (k: ObjKey): ObjPose => ({ x: k.x, y: k.y, w: k.w, h: k.h, rot: k.rot, op: k.op });
+  if (t <= ks[0].t) return pick(ks[0]);
   const last = ks[ks.length - 1];
-  if (t >= last.t) return { ...last };
+  if (t >= last.t) return pick(last);
   let i = 0;
   while (i + 1 < ks.length && ks[i + 1].t <= t) i++;
   const a = ks[i], b = ks[i + 1];
   let k = (t - a.t) / Math.max(1e-6, b.t - a.t);
-  if (l.kease !== 'linear') k = k * k * (3 - 2 * k);
+  k = segEase(l, a, b, k);
   const m = (p: number, q: number) => p + (q - p) * k;
   return { x: m(a.x, b.x), y: m(a.y, b.y), w: m(a.w, b.w), h: m(a.h, b.h), rot: m(a.rot, b.rot), op: m(a.op, b.op) };
 }

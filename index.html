@@ -91,11 +91,35 @@
         <button id="btnDelCut" title="현재 컷 삭제">삭제</button>
       </div>
     </aside>
+    <div class="split" id="splitL" title="끌어서 컷 목록 폭 바꾸기 (두 번 누르면 처음대로)"></div>
 
     <section id="stage">
       <div id="comparePane" hidden>
         <div class="panelabel" id="compareLabel">3D 이미지</div>
         <canvas id="cmpCanvas"></canvas>
+      </div>
+      <div id="keyGraph" class="floatwin" hidden>
+        <div id="kgHead" class="row">
+          <b>📈 키 그래프</b><span id="kgName" class="dim small grow"></span>
+          <select id="kgCh" title="볼 값"></select>
+          <button id="kgClose" class="mini" title="닫기">✕</button>
+        </div>
+        <canvas id="kgCanvas"></canvas>
+        <div class="row wrap small">
+          <span id="kgSel" class="dim"></span>
+          <span class="grow"></span>
+          이즈 인 <input id="kgEi" type="range" min="0" max="100" title="이 키로 들어올 때 천천히 (0 = 그대로 부딪힘)" />
+          이즈 아웃 <input id="kgEo" type="range" min="0" max="100" title="이 키에서 나갈 때 천천히 출발" />
+        </div>
+        <div class="row wrap small">
+          <button class="mini" data-ease="0,0" title="일정한 속도">일정</button>
+          <button class="mini" data-ease="0.33,0.33" title="부드럽게 서고 출발">이지 이즈</button>
+          <button class="mini" data-ease="0.8,0.8" title="강하게 서고 출발">강한 이즈</button>
+          <button class="mini" data-ease="0.8,0" title="들어올 때만 천천히 (멈추듯 도착)">이즈 인</button>
+          <button class="mini" data-ease="0,0.8" title="나갈 때만 천천히 (천천히 출발)">이즈 아웃</button>
+          <label><input id="kgAll" type="checkbox" /> 모든 키에</label>
+          <span class="dim">키·손잡이를 끌어서 고치기 · 빈 곳을 누르면 시간 이동</span>
+        </div>
       </div>
       <div id="canvasWrap">
         <canvas id="view"></canvas>
@@ -114,6 +138,7 @@
       </div>
     </section>
 
+    <div class="split" id="splitR" title="끌어서 오른쪽 칸 폭 바꾸기 (두 번 누르면 처음대로)"></div>
     <aside id="side">
       <section class="box">
         <h3>컷 정보</h3>
@@ -122,6 +147,7 @@
           <span id="shotInfo" class="dim small grow"></span>
           <button id="btnPanelAdd2" class="mini" title="같은 샷에 패널 추가 (지금 그림을 복사)">＋ 패널</button>
           <button id="btnPanelSplit" class="mini" title="이 패널부터 새 샷(새 컷 번호)으로 떼기">샷 나누기</button>
+          <button id="btnShotName" class="mini" title="이 샷(같은 번호의 이어진 패널 전부) 이름 바꾸기">✏ 샷 이름</button>
         </div>
         <label class="row">상태 <select id="cutStatus"><option value="">미지정</option><option value="draft">초안</option><option value="fix">수정 필요</option><option value="ok">확정</option></select></label>
         <div class="row wrap durrow">
@@ -184,12 +210,14 @@
           <div class="row"><b class="small">🔑 오브젝트 키 (움직임)</b><span id="keyInfo" class="dim small grow"></span></div>
           <div class="row small">시간 <input id="keyT" type="range" min="0" value="0" step="1" class="grow" /> <span id="keyTV" class="tltime"></span></div>
           <div id="keyBar" class="keybar"></div>
+          <div id="keyObjs" class="row wrap keyobjs"></div>
           <div class="row wrap">
             <button id="keyPrev" class="mini" title="앞 키로">◀</button>
             <button id="keyAdd" class="mini primary" title="지금 모습을 이 시간의 키로 (K)">◆ 키 넣기</button>
             <button id="keyNext" class="mini" title="다음 키로">▶</button>
             <button id="keyDel" class="mini" title="이 시간의 키 지우기">✕ 키</button>
-            <select id="keyEase" title="키 사이 움직임"><option value="ease">부드럽게</option><option value="linear">일정하게</option></select>
+            <select id="keyEase" title="키 사이 기본 움직임 (그래프에서 키마다 따로 바꿀 수 있음)"><option value="ease">부드럽게</option><option value="linear">일정하게</option></select>
+            <button id="keyGraphBtn" class="mini" title="키 그래프 창 (이즈 인/아웃 고치기)">📈 그래프</button>
           </div>
           <p class="dim small" id="keyHelp">👆 선택 도구로 이미지나 오브젝트(올가미 → 🧩 오브젝트로)를 고르세요. 시간을 옮기고 위치·크기·회전·투명도를 바꾼 뒤 ◆ 키. 키가 2개 이상이면 재생에서 움직입니다.</p>
         </div>
@@ -203,9 +231,12 @@
   </main>
 
   <div id="timeline" hidden>
+    <div class="splitH" id="splitT" title="끌어서 타임라인 높이 바꾸기 (두 번 누르면 처음대로)"></div>
     <div class="tlhead">
       <button id="tlPlay" class="accent" title="재생 막대 위치부터 재생 / 멈춤">▶</button>
       <button id="tlStart" class="mini" title="처음으로">⏮</button>
+      <button id="tlLoopBtn" class="mini" title="반복 재생 (끝나면 처음부터)">🔁</button>
+      <label class="small row" title="재생 막대를 끌 때 소리 들려주기"><input id="tlScrubSnd" type="checkbox" checked /> 끌 때 소리</label>
       <span id="tlTime" class="tltime">0:00+00</span>
       <button id="tlEdit" class="mini" title="미리보기를 닫고 재생 막대가 있는 컷을 편집" hidden>✎ 편집으로</button>
       <span id="tlInfo" class="dim small"></span>

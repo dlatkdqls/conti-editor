@@ -233,6 +233,39 @@ export class AudioSync {
     this.bgmBlob = null;
   }
   stop() { this.stopCut(); this.bgm?.pause(); for (const e of this.clipEls.values()) e.el.pause(); }
+
+  /** 재생 막대를 끌 때 그 자리 소리를 잠깐 들려준다 */
+  private lastScrub = 0;
+  scrub(p: Project, cuts: Cut[], starts: number[], t: number) {
+    const now = performance.now();
+    if (now - this.lastScrub < 45) return;
+    this.lastScrub = now;
+    const items: [Blob, number, number][] = [];
+    const i = idxAt(starts, t);
+    const c = cuts[i];
+    if (c?.sound && !p.mute?.snd) items.push([c.sound, t - starts[i], 1]);
+    if (p.bgm && !p.mute?.bgm) items.push([p.bgm, t, p.bgmVol ?? 0.6]);
+    for (const k of p.clips || []) if (t >= k.start && t < k.start + k.len && !p.mute?.tr?.[k.track]) items.push([k.blob, k.offset + t - k.start, k.vol ?? 1]);
+    for (const k of p.vclips || []) if (k.audio && t >= k.start && t < k.start + k.len && !p.mute?.vtr?.[k.track]) items.push([k.blob, k.offset + t - k.start, k.vol ?? 1]);
+    if (!items.length) return;
+    const ctx = (actx = actx || new AudioContext());
+    ctx.resume().catch(() => {});
+    for (const [b, off, vol] of items) {
+      bufferOf(b).then((buf) => {
+        if (!buf || off < 0 || off >= buf.duration) return;
+        const s = ctx.createBufferSource();
+        s.buffer = buf;
+        const g = ctx.createGain();
+        const at = ctx.currentTime, len = 0.09, v = Math.max(0, Math.min(1, vol));
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(v, at + 0.008);
+        g.gain.setValueAtTime(v, at + len - 0.015);
+        g.gain.linearRampToValueAtTime(0, at + len);
+        s.connect(g).connect(ctx.destination);
+        s.start(at, off, len);
+      }).catch(() => {});
+    }
+  }
   dispose() {
     this.stopCut();
     this.stopBgm();
@@ -245,12 +278,25 @@ export class AudioSync {
 const peaksCache = new WeakMap<Blob, Promise<{ peaks: Float32Array; dur: number }>>();
 const PPS = 100; // 1초당 칸 수
 let actx: AudioContext | null = null;
+const bufCache = new WeakMap<Blob, Promise<AudioBuffer | null>>();
+/** 소리를 한 번만 풀어 둔다 (못 푸는 파일은 null) */
+export function bufferOf(b: Blob): Promise<AudioBuffer | null> {
+  let p = bufCache.get(b);
+  if (!p) {
+    p = (async () => {
+      actx = actx || new AudioContext();
+      try { return await actx.decodeAudioData(await b.arrayBuffer()); } catch { return null; }
+    })();
+    bufCache.set(b, p);
+  }
+  return p;
+}
 export function peaksOf(b: Blob): Promise<{ peaks: Float32Array; dur: number }> {
   let p = peaksCache.get(b);
   if (!p) {
     p = (async () => {
-      actx = actx || new AudioContext();
-      const buf = await actx.decodeAudioData(await b.arrayBuffer());
+      const buf = await bufferOf(b);
+      if (!buf) throw new Error('소리를 풀 수 없음');
       const n = Math.max(1, Math.ceil(buf.duration * PPS));
       const peaks = new Float32Array(n);
       const step = buf.sampleRate / PPS;

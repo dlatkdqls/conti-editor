@@ -8,6 +8,7 @@ import { BRUSHES, BRUSH_KINDS, type BrushKind } from './brushes';
 import { Player, durOf, fmtTime } from './player';
 import { exportVideo, canEncodeVideo } from './video';
 import { AudioSync, ImgCache, VideoPool, drawWave, idxAt, layoutCuts, paintAt } from './frames';
+import { KeyGraph } from './keygraph';
 import { baseName, exportPdf, exportPdfTable, exportPngs, notesText } from './exporter';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -24,7 +25,12 @@ const editor = new Editor($('view') as HTMLCanvasElement, $('cmpCanvas') as HTML
   pen: () => { updatePenInfo(); toast('S펜을 찾았습니다. 이제 손가락은 화면 이동·확대만 합니다.'); },
   pick: (hex) => { setColor(hex); setTool(lastTool); toast(`색을 집었습니다: ${hex}`); },
   lasso: (on) => { $('lassoBar').hidden = !on; },
-  keys: () => { renderKeyBox(); scheduleThumb(); scheduleSave(); },
+  keys: () => { renderKeyBox(); scheduleThumb(); scheduleSave(); layoutTimeline(); if (tlp.shown && !tlp.playing) tlDraw(); },
+  picked: (l) => {
+    if (!l) { toast('여기에는 고를 객체가 없습니다', 1200); return; }
+    if ((l.kind === 'image' || l.kind === 'text') && editor.tool !== 'select') setTool('select');
+    toast(`👆 '${l.name}' 선택${l.kind === 'image' && l.keys?.length ? ' (🔑 키 ' + l.keys.length + '개)' : ''}`, 1400);
+  },
   object: () => { setTool('select'); toast('🧩 오브젝트가 됐습니다. 오른쪽 🔑 오브젝트 키에서 시간마다 키를 넣으세요', 3200); },
   cam: (before) => {
     const s = psnap();
@@ -37,6 +43,7 @@ const editor = new Editor($('view') as HTMLCanvasElement, $('cmpCanvas') as HTML
   shape: (name) => toast(`✨ ${name}(으)로 바꿨습니다 (펜을 떼면 확정 · 되돌리기로 취소)`, 1800),
 });
 let lastTool: Tool = 'pen';
+let kg: KeyGraph | null = null;
 
 /* ================= 공통 ================= */
 let toastTimer = 0;
@@ -480,7 +487,18 @@ function fillCutInfo() {
   cs.value = c?.status || '';
   renderShotInfo();
   renderCamBox();
-  if (keyCut !== (c?.id || '')) { keyCut = c?.id || ''; editor.keyT = 0; if (c) editor.setKeyTime(0); }
+  if (keyCut !== (c?.id || '')) {
+    keyCut = c?.id || '';
+    if (kg) kg.sel = -1;
+    let t0 = 0;
+    if (c && !tl.hidden) {
+      const { starts } = layoutCuts(project.cuts);
+      const lt = tlp.t - starts[project.cuts.indexOf(c)];
+      if (lt >= 0 && lt < durOf(c)) t0 = Math.round(lt * fpsOf()) / fpsOf();
+    }
+    editor.keyT = t0;
+    if (c) editor.setKeyTime(t0);
+  }
   renderKeyBox();
 }
 /* ---- 오브젝트 키 ---- */
@@ -523,6 +541,72 @@ function renderKeyBox() {
   h.className = 'kh';
   h.style.left = `${Math.min(100, (editor.keyT / dur) * 100)}%`;
   bar.appendChild(h);
+  // 키가 있는 오브젝트 바로 고르기
+  const ob = $('keyObjs');
+  ob.textContent = '';
+  for (const L of c?.layers || []) {
+    if (L.kind !== 'image' || !L.keys?.length) continue;
+    const b = document.createElement('button');
+    b.className = 'mini' + (L === l ? ' on' : '');
+    b.textContent = `🔑 ${L.name} (${L.keys.length})`;
+    b.title = '이 오브젝트 고르기';
+    b.addEventListener('click', () => selectObj(L));
+    ob.appendChild(b);
+  }
+  // 타임라인 재생 막대를 키 시간에 맞춘다
+  if (c && !tl.hidden && !tlp.playing) {
+    const { starts } = layoutCuts(project.cuts);
+    const i = project.cuts.indexOf(c);
+    const want = (starts[i] ?? 0) + editor.keyT;
+    if (i >= 0 && Math.abs(want - tlp.t) > 1e-4) { tlp.t = want; moveHead(); if (tlp.shown) tlDraw(); }
+  }
+  kg?.draw();
+}
+function selectObj(L: ImageLayer) {
+  const c = current();
+  if (!c || !c.layers.includes(L)) return;
+  if (editor.tool !== 'select') setTool('select');
+  editor.selImg = L;
+  c.activeLayerId = L.id;
+  renderLayers();
+  editor.render();
+  renderKeyBox();
+}
+/** 재생 막대가 지금 컷 안이면 키 시간을 맞춘다 */
+function syncKeyFromHead() {
+  const c = current();
+  if (!c) return;
+  const { starts } = layoutCuts(project.cuts);
+  const i = project.cuts.indexOf(c);
+  if (i < 0) return;
+  const lt = tlp.t - starts[i];
+  if (lt < -1e-6 || lt >= durOf(c)) return;
+  if (Math.abs(lt - editor.keyT) < 1e-4) return;
+  editor.setKeyTime(Math.max(0, lt));
+  renderKeyBox();
+}
+/** S: 타임라인 재생 막대 위치에 키 */
+function keyAtHead() {
+  const c = current();
+  const l = keyLayer();
+  if (!c || !l) { toast('선택 도구(V)나 우클릭으로 이미지·오브젝트를 먼저 고르세요'); return; }
+  if (tlp.playing) tlPause();
+  let lt = editor.keyT;
+  if (!tl.hidden) {
+    const { starts } = layoutCuts(project.cuts);
+    const r = tlp.t - starts[project.cuts.indexOf(c)];
+    if (r < -1e-6 || r >= durOf(c) + 1e-6) { toast('재생 막대가 지금 컷 밖에 있습니다. 컷 안으로 옮긴 뒤 S를 누르세요', 3000); return; }
+    lt = Math.round(Math.max(0, r) * fpsOf()) / fpsOf();
+  }
+  editor.keyT = lt;
+  editor.setKey(l);
+  toast(`◆ ${l.name} · ${Math.round(lt * fpsOf())}f 에 키`, 1400);
+}
+async function gotoKey(c: Cut, L: ImageLayer, t: number) {
+  tlExit(false);
+  if (c.id !== project.currentCutId) await selectCut(c.id);
+  editor.setKeyTime(t);
+  selectObj(L);
 }
 $<HTMLInputElement>('keyT').addEventListener('input', (e) => {
   editor.setKeyTime(+(e.target as HTMLInputElement).value / fpsOf());
@@ -542,6 +626,8 @@ $('keyAdd').addEventListener('click', () => {
   editor.setKey(l);
   if ((l.keys?.length || 0) === 1) toast('◆ 첫 키. 시간을 옮기고 움직인 뒤 키를 하나 더 넣으면 움직임이 생깁니다', 3200);
 });
+kg = new KeyGraph(editor, keyLayer, () => { const c = current(); return c ? durOf(c) : 1; }, () => fpsOf(), () => renderKeyBox());
+$('keyGraphBtn').addEventListener('click', () => kg!.show(!kg!.open));
 $('keyDel').addEventListener('click', () => { const l = keyLayer(); if (l) editor.delKey(l); });
 function keyNav(d: number) {
   const l = keyLayer();
@@ -562,6 +648,25 @@ $<HTMLSelectElement>('keyEase').addEventListener('change', (e) => {
   precord(before, '키 움직임');
   scheduleSave();
 });
+/** 샷(같은 번호로 이어진 패널 전부) 이름 바꾸기 */
+function renameShot(c: Cut) {
+  const shot = shotOf(project, c);
+  const nv = prompt(`샷 이름 (지금 ${c.no} · 패널 ${shot.length}개)`, c.no)?.trim();
+  if (!nv || nv === c.no) return;
+  const i0 = project.cuts.indexOf(shot[0]);
+  const prev = project.cuts[i0 - 1], next = project.cuts[i0 + shot.length];
+  if ((prev?.no === nv || next?.no === nv) && !confirm(`바로 앞이나 뒤 샷도 ${nv} 이라서 한 샷으로 합쳐집니다. 계속할까요?`)) return;
+  const b = psnap();
+  for (const x of shot) { x.no = nv; x.modified = true; }
+  relabel(project);
+  precord(b, '샷 이름');
+  renderCuts();
+  fillCutInfo();
+  renderTimeline();
+  scheduleSave();
+  toast(`✏ 샷 이름을 ${nv} (으)로 바꿨습니다`);
+}
+$('btnShotName').addEventListener('click', () => { const c = current(); if (c) renameShot(c); });
 function renderShotInfo() {
   const c = current();
   const shot = c ? shotOf(project, c) : [];
@@ -569,7 +674,7 @@ function renderShotInfo() {
     ? `샷 ${c!.no} · 패널 ${shot.indexOf(c!) + 1}/${shot.length} · 샷 길이 ${round3(shot.reduce((t, x) => t + durOf(x), 0))}초`
     : c ? '패널 1개 (＋ 패널로 동작 나누기)' : '';
   ($('btnPanelSplit') as HTMLButtonElement).disabled = shot.length < 2 || shot.indexOf(c!) === 0;
-  for (const id of ['btnPanelAdd', 'btnPanelAdd2']) ($(id) as HTMLButtonElement).disabled = !c;
+  for (const id of ['btnPanelAdd', 'btnPanelAdd2', 'btnShotName']) ($(id) as HTMLButtonElement).disabled = !c;
 }
 $<HTMLSelectElement>('cutStatus').addEventListener('change', (e) => {
   const c = current();
@@ -856,7 +961,7 @@ function renderLayers() {
   for (const l of [...c.layers].reverse()) {
     const d = document.createElement('div');
     d.className = 'layer' + (l === active ? ' on' : '');
-    d.innerHTML = `<button class="eye" title="보이기/숨기기">${l.visible ? '👁' : '—'}</button><input class="lname" /><span class="kind">${l.kind === 'draw' ? '그림' : l.kind === 'image' ? '이미지' : '글자'}</span>`;
+    d.innerHTML = `<button class="eye" title="보이기/숨기기">${l.visible ? '👁' : '—'}</button><input class="lname" /><span class="kind">${l.kind === 'draw' ? '그림' : l.kind === 'image' ? (l.keys?.length ? '🔑 키' : '이미지') : '글자'}</span>`;
     const name = d.querySelector('.lname') as HTMLInputElement;
     name.value = l.name;
     name.addEventListener('change', () => { l.name = name.value; scheduleSave(); });
@@ -1129,6 +1234,8 @@ function renderTimeline() {
       const el = document.createElement('div');
       el.className = 'tlshot';
       el.textContent = `샷 ${shot[0].no}`;
+      el.title = '두 번 눌러 샷 이름 바꾸기';
+      el.addEventListener('dblclick', () => renameShot(shot[0]));
       track.appendChild(el);
       tlShots.push({ cuts: shot, el });
     }
@@ -1163,6 +1270,18 @@ function layoutTimeline() {
     el.style.width = Math.max(4, w - 2) + 'px';
     el.querySelector('.lb')!.textContent = `${c.tag || c.no} · ${round3(c.duration)}s/${Math.round(c.duration * fps)}f${c.cam ? ' 🎥' : ''}`;
     el.title = `${c.tag || c.no} · ${round3(c.duration)}초 (${Math.round(c.duration * fps)}프레임)${c.status ? ' · ' + STATUS_LABEL[c.status] : ''}${transText(c) ? ' · ' + transText(c) : ''}`;
+    // 오브젝트 키 표시
+    el.querySelectorAll('.kmk').forEach((t) => t.remove());
+    const kmap = new Map<number, ImageLayer>();
+    for (const L of c.layers) if (L.kind === 'image') for (const k of L.keys || []) { const ms = Math.round(k.t * 1000); if (!kmap.has(ms)) kmap.set(ms, L); }
+    for (const [ms, L] of kmap) {
+      const m = document.createElement('div');
+      m.className = 'kmk';
+      m.style.left = Math.min(w - 6, Math.max(5, (ms / 1000) * tlPx)) + 'px';
+      m.title = `🔑 ${L.name} · ${Math.round((ms / 1000) * fps)}f (누르면 그 키로)`;
+      m.addEventListener('click', (e) => { e.stopPropagation(); gotoKey(c, L, ms / 1000); });
+      el.appendChild(m);
+    }
     // 전환 표시
     el.querySelectorAll('.tri').forEach((t) => t.remove());
     if (c.tin) el.insertAdjacentHTML('beforeend', `<div class="tri in ${c.tin.k}" style="width:${Math.min(w, c.tin.d * tlPx)}px"></div>`);
@@ -1688,6 +1807,14 @@ async function tlDraw() {
     document.querySelectorAll<HTMLElement>('#tlTrack .tlb').forEach((e) => e.classList.toggle('on', e.dataset.id === c?.id));
   } finally { tlp.drawing = false; }
 }
+let tlLoopOn = localStorage.getItem('tlLoop') === '1';
+$('tlLoopBtn').classList.toggle('on', tlLoopOn);
+$('tlLoopBtn').addEventListener('click', () => {
+  tlLoopOn = !tlLoopOn;
+  localStorage.setItem('tlLoop', tlLoopOn ? '1' : '0');
+  $('tlLoopBtn').classList.toggle('on', tlLoopOn);
+  toast(tlLoopOn ? '🔁 반복 재생 켬' : '반복 재생 끔', 1200);
+});
 function tlSeek(t: number) {
   const { total } = layoutCuts(project.cuts);
   tlp.t = Math.max(0, Math.min(total - 0.0001, t));
@@ -1696,13 +1823,23 @@ function tlSeek(t: number) {
   const sc = $('tlScroll'), x = tlp.t * tlPx;
   if (x < sc.scrollLeft + 20 || x > sc.scrollLeft + sc.clientWidth - 40) sc.scrollLeft = Math.max(0, x - sc.clientWidth * 0.3);
   tlDraw();
+  if (!tlp.playing) syncKeyFromHead();
 }
 function tlLoop(now: number) {
   if (!tlp.playing) return;
   tlp.t += (now - tlp.last) / 1000;
   tlp.last = now;
   const { starts, total } = layoutCuts(project.cuts);
-  if (tlp.t >= total) { tlp.t = total - 0.0001; tlPause(); tlSeek(tlp.t); return; }
+  if (tlp.t >= total) {
+    if (tlLoopOn) {
+      tlp.t = 0;
+      tlSeek(0);
+      tlp.audio.sync(project, project.cuts, starts, 0, true, true);
+      tlp.raf = requestAnimationFrame(tlLoop);
+      return;
+    }
+    tlp.t = total - 0.0001; tlPause(); tlSeek(tlp.t); return;
+  }
   tlSeek(tlp.t);
   tlp.audio.sync(project, project.cuts, starts, tlp.t, true, false);
   tlp.raf = requestAnimationFrame(tlLoop);
@@ -1755,6 +1892,10 @@ $('tlPlay').addEventListener('click', () => {
 $('tlStart').addEventListener('click', () => { tlSeek(0); if (tlp.playing) tlp.audio.sync(project, project.cuts, layoutCuts(project.cuts).starts, 0, true, true); });
 $('tlEdit').addEventListener('click', () => tlExit(true));
 $('tlPreview').addEventListener('click', () => { if (tlp.playing) tlPause(); else tlPlay(); });
+function scrubSnd() {
+  if (!$<HTMLInputElement>('tlScrubSnd').checked) return;
+  tlp.audio.scrub(project, project.cuts, layoutCuts(project.cuts).starts, tlp.t);
+}
 // 눈금을 누르고 끌면 재생 막대가 따라온다
 {
   const ruler = $('tlRuler');
@@ -1767,8 +1908,9 @@ $('tlPreview').addEventListener('click', () => { if (tlp.playing) tlPause(); els
     was = tlp.playing;
     tlPause();
     tlSeek(at(e));
+    scrubSnd();
   });
-  ruler.addEventListener('pointermove', (e) => { if (dragging) tlSeek(at(e)); });
+  ruler.addEventListener('pointermove', (e) => { if (dragging) { tlSeek(at(e)); scrubSnd(); } });
   const up = () => { if (!dragging) return; dragging = false; if (was) tlPlay(); };
   ruler.addEventListener('pointerup', up);
   ruler.addEventListener('pointercancel', up);
@@ -2376,11 +2518,12 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'c') setTool(editor.tool === 'camera' ? lastTool : 'camera');
   else if (k === 'm') toggleFlip();
   else if (k === 'k') $('keyAdd').click();
+  else if (k === 's') keyAtHead();
   else if (k === 'enter' && editor.float) editor.lassoCommit();
   else if (k === 'escape' && editor.float) editor.lassoCancel();
   else if (k === 'enter') $('btnPlay').click();
   else if (k === '0') editor.fit();
-  else if (k === ' ' && !tl.hidden && tlp.shown) { e.preventDefault(); if (tlp.playing) tlPause(); else tlPlay(); }
+  else if (k === ' ' && !tl.hidden) { e.preventDefault(); $('tlPlay').click(); }
   else if (k === 'escape' && tlp.shown) tlExit(true);
   else if (k === ' ') { editor.spaceDown = true; e.preventDefault(); }
   else if ((k === 'delete' || k === 'backspace') && selClip && !tl.hidden && !editor.selText) deleteClip(selClip);
@@ -2436,3 +2579,33 @@ async function start() {
   }
 }
 start();
+
+/* ================= 레이아웃 크기 (칸 경계를 끌어서) ================= */
+function setupSplit(bar: HTMLElement, target: HTMLElement, key: string, axis: 'x' | 'y', sign: 1 | -1, min: number, max: () => number) {
+  const apply = (v: number | null) => {
+    if (axis === 'x') { target.style.width = v == null ? '' : v + 'px'; }
+    else { target.style.height = v == null ? '' : v + 'px'; target.style.maxHeight = v == null ? '' : 'none'; }
+  };
+  const saved = localStorage.getItem(key);
+  if (saved) apply(Math.max(min, Math.min(max(), +saved)));
+  bar.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    bar.classList.add('on');
+    const r = target.getBoundingClientRect();
+    const v0 = axis === 'x' ? r.width : r.height, p0 = axis === 'x' ? e.clientX : e.clientY;
+    const mv = (ev: PointerEvent) => {
+      const v = Math.round(Math.max(min, Math.min(max(), v0 + sign * ((axis === 'x' ? ev.clientX : ev.clientY) - p0))));
+      apply(v);
+      localStorage.setItem(key, String(v));
+    };
+    const up = () => { bar.classList.remove('on'); bar.removeEventListener('pointermove', mv); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up); };
+    bar.addEventListener('pointermove', mv);
+    bar.addEventListener('pointerup', up);
+    bar.addEventListener('pointercancel', up);
+  });
+  bar.addEventListener('dblclick', () => { localStorage.removeItem(key); apply(null); toast('칸 크기를 처음대로 돌렸습니다', 1200); });
+}
+setupSplit($('splitL'), $('cutlist'), 'lay.cutlist', 'x', 1, 90, () => window.innerWidth * 0.45);
+setupSplit($('splitR'), $('side'), 'lay.side', 'x', -1, 200, () => window.innerWidth * 0.5);
+setupSplit($('splitT'), tl, 'lay.timeline', 'y', -1, 90, () => window.innerHeight * 0.8);
