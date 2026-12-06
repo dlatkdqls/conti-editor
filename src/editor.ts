@@ -1,14 +1,19 @@
 // 편집 화면: 그리기(S펜 필압), 지우개, 글자, 화면 이동·확대, 실행 취소
-import { newDrawLayer, newTextLayer, uid, type Cut, type DrawLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
-import { bitmap, drawText, textBox } from './render';
+import { newDrawLayer, newImageLayer, newTextLayer, uid, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
+import { bitmap, drawImageLayer, drawText, textBox } from './render';
 import { flushLayer } from './storage';
 
-export type Tool = 'pen' | 'eraser' | 'text' | 'hand';
+export type Tool = 'select' | 'pen' | 'eraser' | 'text' | 'hand';
 export type CompareMode = 'off' | 'side' | 'overlay';
 
 type Action =
   | { t: 'raster'; layer: DrawLayer; x: number; y: number; before: ImageData; after: ImageData }
-  | { t: 'text'; layer: TextLayer; before: TextItem[]; after: TextItem[] };
+  | { t: 'text'; layer: TextLayer; before: TextItem[]; after: TextItem[] }
+  | { t: 'img'; layer: ImageLayer; before: Geo; after: Geo }
+  | { t: 'layers'; before: Layer[]; after: Layer[] };
+
+type Geo = { x: number; y: number; w: number; h: number; rot: number };
+const geo = (l: ImageLayer): Geo => ({ x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot });
 
 interface History { undo: Action[]; redo: Action[] }
 
@@ -62,6 +67,11 @@ export class Editor {
   private penDown = false;
   private textDrag: { id: number; item: TextItem; layer: TextLayer; dx: number; dy: number; before: TextItem[]; moved: boolean; sx: number; sy: number } | null = null;
 
+  // 이미지 선택·변형
+  selImg: ImageLayer | null = null;
+  private imgBmp = new WeakMap<ImageLayer, ImageBitmap>();
+  private imgDrag: { id: number; mode: 'move' | 'scale' | 'rotate'; layer: ImageLayer; before: Geo; px: number; py: number; d0: number; a0: number } | null = null;
+
   // 글자 편집
   selText: { item: TextItem; layer: TextLayer } | null = null;
   private textEdit: { item: TextItem; layer: TextLayer; before: TextItem[]; isNew: boolean } | null = null;
@@ -95,12 +105,16 @@ export class Editor {
   async showCut(cut: Cut | null) {
     this.commitTextEdit();
     this.selText = null;
+    this.selImg = null;
     const token = ++this.loadToken;
     this.cut = cut;
     this.baseBmp = null;
     this.refBmp = null;
     if (!cut) { this.render(); this.ev.history(); return; }
-    for (const l of cut.layers) if (l.kind === 'draw') await this.ensureCanvas(cut, l);
+    for (const l of cut.layers) {
+      if (l.kind === 'draw') await this.ensureCanvas(cut, l);
+      else if (l.kind === 'image' && !this.imgBmp.has(l)) this.imgBmp.set(l, await bitmap(l.blob));
+    }
     const base = cut.base ? await bitmap(cut.base) : null;
     const ref = cut.ref ? await bitmap(cut.ref) : null;
     if (token !== this.loadToken) return;
@@ -204,6 +218,9 @@ export class Editor {
       const after = g.getImageData(0, 0, c.w, c.h);
       this.push({ t: 'raster', layer: l, x: 0, y: 0, before, after });
       l.rev++;
+    } else if (l.kind === 'image') {
+      this.removeLayer(l);
+      return;
     } else if (l.kind === 'text') {
       const before = cloneItems(l.items);
       l.items = [];
@@ -242,9 +259,17 @@ export class Editor {
         a.layer.canvas.getContext('2d')!.putImageData(isUndo ? a.before : a.after, a.x, a.y);
         a.layer.rev++;
       }
-    } else {
+    } else if (a.t === 'text') {
       a.layer.items = cloneItems(isUndo ? a.before : a.after);
       this.selText = null;
+    } else if (a.t === 'img') {
+      Object.assign(a.layer, isUndo ? a.before : a.after);
+    } else {
+      const c = this.cut!;
+      c.layers = (isUndo ? a.before : a.after).slice();
+      if (!c.layers.some((l) => l.id === c.activeLayerId)) c.activeLayerId = c.layers[c.layers.length - 1]?.id || '';
+      if (this.selImg && !c.layers.includes(this.selImg)) this.selImg = null;
+      this.ev.change('layers');
     }
     this.ev.history();
     this.contentChanged();
@@ -315,9 +340,14 @@ export class Editor {
         if (!l.visible) continue;
         g.globalAlpha = l.opacity;
         if (l.kind === 'draw') { if (l.canvas) g.drawImage(l.canvas, 0, 0); }
-        else for (const t of l.items) if (t.text) drawText(g, t);
+        else if (l.kind === 'image') {
+          const b = this.imgBmp.get(l);
+          if (b) drawImageLayer(g, l, b);
+          else bitmap(l.blob).then((bm) => { this.imgBmp.set(l, bm); this.render(); });
+        } else for (const t of l.items) if (t.text) drawText(g, t);
         g.globalAlpha = 1;
       }
+      if (this.selImg && c.layers.includes(this.selImg)) this.paintImgSel(g, this.selImg);
       const sel = this.textEdit || this.selText;
       if (sel) {
         const b = textBox(g, sel.item);
@@ -404,6 +434,7 @@ export class Editor {
     this.capture(e.pointerId);
     const p = this.toCut(e);
     if (this.tool === 'text') { this.textDown(e, p); return; }
+    if (this.tool === 'select') { this.selectDown(e, p); return; }
     // 펜 옆 버튼·뒤쪽 지우개는 지우개로
     const erase = this.tool === 'eraser' || (type === 'pen' && ((e.buttons & 32) !== 0 || (e.buttons & 2) !== 0));
     this.startStroke(e, p, erase);
@@ -420,6 +451,7 @@ export class Editor {
       this.render();
       return;
     }
+    if (this.imgDrag && this.imgDrag.id === e.pointerId) { this.selectMove(e); return; }
     if (this.textDrag && this.textDrag.id === e.pointerId) {
       const p = this.toCut(e);
       const d = this.textDrag;
@@ -446,13 +478,24 @@ export class Editor {
       }
     }
     if (this.panDrag && this.panDrag.id === e.pointerId) { this.panDrag = null; return; }
+    if (this.imgDrag && this.imgDrag.id === e.pointerId) {
+      const d = this.imgDrag;
+      this.imgDrag = null;
+      const after = geo(d.layer);
+      if (JSON.stringify(after) !== JSON.stringify(d.before)) {
+        this.push({ t: 'img', layer: d.layer, before: d.before, after });
+        this.contentChanged();
+      }
+      return;
+    }
     if (this.textDrag && this.textDrag.id === e.pointerId) {
       const d = this.textDrag;
       this.textDrag = null;
       if (d.moved) {
         this.push({ t: 'text', layer: d.layer, before: d.before, after: cloneItems(d.layer.items) });
         this.contentChanged();
-      } else this.openTextPanel(d.item, d.layer, false);
+      } else if (this.tool === 'text') this.openTextPanel(d.item, d.layer, false);
+      else this.render();
       return;
     }
     if (this.stroke && this.stroke.id === e.pointerId) {
@@ -631,6 +674,153 @@ export class Editor {
     this.render();
   }
 
+  /* ---- 이미지 넣기·선택 ---- */
+  async insertImage(blob: Blob, name = '이미지'): Promise<ImageLayer | null> {
+    const c = this.cut;
+    if (!c) return null;
+    this.commitTextEdit();
+    const bm = await bitmap(blob);
+    const k = Math.min(1, (c.w * 0.6) / bm.width, (c.h * 0.6) / bm.height);
+    const w = bm.width * k, h = bm.height * k;
+    const l = newImageLayer(blob, (c.w - w) / 2, (c.h - h) / 2, w, h, name);
+    this.imgBmp.set(l, bm);
+    const before = c.layers.slice();
+    const idx = c.layers.findIndex((x) => x.id === c.activeLayerId);
+    c.layers.splice(idx >= 0 ? idx + 1 : c.layers.length, 0, l);
+    c.activeLayerId = l.id;
+    this.push({ t: 'layers', before, after: c.layers.slice() });
+    this.selImg = l;
+    this.selText = null;
+    this.ev.change('layers');
+    this.contentChanged();
+    return l;
+  }
+
+  removeLayer(l: Layer) {
+    const c = this.cut;
+    if (!c || c.layers.length <= 1) return;
+    const before = c.layers.slice();
+    c.layers = c.layers.filter((x) => x !== l);
+    if (c.activeLayerId === l.id) c.activeLayerId = c.layers[c.layers.length - 1].id;
+    if (this.selImg === l) this.selImg = null;
+    this.push({ t: 'layers', before, after: c.layers.slice() });
+    this.ev.change('layers');
+    this.contentChanged();
+  }
+
+  private toLocal(l: ImageLayer, p: { x: number; y: number }) {
+    const cx = l.x + l.w / 2, cy = l.y + l.h / 2;
+    const dx = p.x - cx, dy = p.y - cy;
+    const cs = Math.cos(-l.rot), sn = Math.sin(-l.rot);
+    return { x: dx * cs - dy * sn, y: dx * sn + dy * cs };
+  }
+
+  private hitImage(p: { x: number; y: number }): ImageLayer | null {
+    const c = this.cut!;
+    for (let i = c.layers.length - 1; i >= 0; i--) {
+      const l = c.layers[i];
+      if (l.kind !== 'image' || !l.visible) continue;
+      const q = this.toLocal(l, p);
+      if (Math.abs(q.x) <= l.w / 2 && Math.abs(q.y) <= l.h / 2) return l;
+    }
+    return null;
+  }
+
+  private rotHandleDist() { return 34 / this.scale; }
+
+  /** 선택한 이미지의 손잡이: 'rotate' | 'scale' | null */
+  private hitHandle(l: ImageLayer, p: { x: number; y: number }, touchy: boolean): 'rotate' | 'scale' | null {
+    const q = this.toLocal(l, p);
+    const r = (touchy ? 22 : 12) / this.scale;
+    if (Math.hypot(q.x, q.y - (-l.h / 2 - this.rotHandleDist())) <= r) return 'rotate';
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      if (Math.hypot(q.x - (sx * l.w) / 2, q.y - (sy * l.h) / 2) <= r) return 'scale';
+    }
+    return null;
+  }
+
+  private selectDown(e: PointerEvent, p: { x: number; y: number }) {
+    this.commitTextEdit();
+    const c = this.cut!;
+    const touchy = e.pointerType !== 'mouse';
+    let l = this.selImg && c.layers.includes(this.selImg) ? this.selImg : null;
+    let mode: 'move' | 'scale' | 'rotate' = 'move';
+    const h = l ? this.hitHandle(l, p, touchy) : null;
+    if (h) mode = h;
+    else {
+      l = this.hitImage(p);
+      if (!l) {
+        const t = this.hitText(p);
+        this.selImg = null;
+        if (t) {
+          this.selText = t;
+          c.activeLayerId = t.layer.id;
+          this.ev.change('layers');
+          this.textDrag = { id: e.pointerId, item: t.item, layer: t.layer, dx: p.x - t.item.x, dy: p.y - t.item.y, before: cloneItems(t.layer.items), moved: false, sx: e.clientX, sy: e.clientY };
+        } else this.selText = null;
+        this.render();
+        return;
+      }
+    }
+    if (!l) return;
+    this.selText = null;
+    if (this.selImg !== l || c.activeLayerId !== l.id) { this.selImg = l; c.activeLayerId = l.id; this.ev.change('layers'); }
+    const cx = l.x + l.w / 2, cy = l.y + l.h / 2;
+    this.imgDrag = {
+      id: e.pointerId, mode, layer: l, before: geo(l), px: p.x - l.x, py: p.y - l.y,
+      d0: Math.hypot(p.x - cx, p.y - cy) || 1, a0: Math.atan2(p.y - cy, p.x - cx) - l.rot,
+    };
+    this.render();
+  }
+
+  private selectMove(e: PointerEvent) {
+    const d = this.imgDrag!, l = d.layer, b = d.before;
+    const p = this.toCut(e);
+    if (d.mode === 'move') { l.x = p.x - d.px; l.y = p.y - d.py; }
+    else {
+      const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+      if (d.mode === 'scale') {
+        const k = Math.max(0.02, Math.hypot(p.x - cx, p.y - cy) / d.d0);
+        l.w = b.w * k; l.h = b.h * k; l.x = cx - l.w / 2; l.y = cy - l.h / 2;
+      } else {
+        let a = Math.atan2(p.y - cy, p.x - cx) - d.a0;
+        const snap = Math.PI / 12; // 15도 근처면 맞춘다
+        const r = Math.round(a / snap) * snap;
+        if (Math.abs(a - r) < 0.05) a = r;
+        l.rot = a;
+      }
+    }
+    this.render();
+  }
+
+  private paintImgSel(g: CanvasRenderingContext2D, l: ImageLayer) {
+    const s = this.scale;
+    g.save();
+    g.translate(l.x + l.w / 2, l.y + l.h / 2);
+    g.rotate(l.rot);
+    g.strokeStyle = '#4b8cf5';
+    g.lineWidth = 2 / s;
+    g.setLineDash([6 / s, 4 / s]);
+    g.strokeRect(-l.w / 2, -l.h / 2, l.w, l.h);
+    g.setLineDash([]);
+    g.beginPath();
+    g.moveTo(0, -l.h / 2);
+    g.lineTo(0, -l.h / 2 - this.rotHandleDist());
+    g.stroke();
+    g.fillStyle = '#fff';
+    const hr = 7 / s;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      g.beginPath();
+      g.rect((sx * l.w) / 2 - hr, (sy * l.h) / 2 - hr, hr * 2, hr * 2);
+      g.fill(); g.stroke();
+    }
+    g.beginPath();
+    g.arc(0, -l.h / 2 - this.rotHandleDist(), hr * 1.2, 0, Math.PI * 2);
+    g.fillStyle = '#4b8cf5';
+    g.fill();
+    g.restore();
+  }
+
   /* ---- 글자 ---- */
   private hitText(p: { x: number; y: number }): { item: TextItem; layer: TextLayer } | null {
     const c = this.cut!;
@@ -747,6 +937,7 @@ export class Editor {
   isEditingText() { return !!this.textEdit; }
 
   deleteSelectedText() {
+    if (this.selImg && !this.textEdit) { this.removeLayer(this.selImg); return; }
     const s = this.selText;
     if (!s || this.textEdit) return;
     const before = cloneItems(s.layer.items);

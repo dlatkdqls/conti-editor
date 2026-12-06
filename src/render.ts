@@ -1,5 +1,5 @@
 // 컷 합성(원본 + 레이어 + 글자)과 글자 그리기
-import type { Cut, TextItem } from './model';
+import type { Cut, ImageLayer, TextItem } from './model';
 
 export const FONT = '"Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif';
 
@@ -13,6 +13,14 @@ export function bitmap(b: Blob): Promise<ImageBitmap> {
   cache.set(b, p);
   while (cache.size > LIMIT) cache.delete(cache.keys().next().value as Blob);
   return p;
+}
+
+export function drawImageLayer(ctx: CanvasRenderingContext2D, l: ImageLayer, b: CanvasImageSource): void {
+  ctx.save();
+  ctx.translate(l.x + l.w / 2, l.y + l.h / 2);
+  ctx.rotate(l.rot);
+  ctx.drawImage(b, -l.w / 2, -l.h / 2, l.w, l.h);
+  ctx.restore();
 }
 
 /* ---- 글자 ---- */
@@ -72,6 +80,8 @@ export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut): Promise<
     if (l.kind === 'draw') {
       if (l.canvas) ctx.drawImage(l.canvas, 0, 0);
       else if (l.blob) ctx.drawImage(await bitmap(l.blob), 0, 0);
+    } else if (l.kind === 'image') {
+      drawImageLayer(ctx, l, await bitmap(l.blob));
     } else {
       for (const t of l.items) drawText(ctx, t);
     }

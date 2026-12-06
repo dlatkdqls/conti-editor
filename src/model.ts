@@ -29,7 +29,17 @@ export interface TextLayer extends LayerBase {
   items: TextItem[];
 }
 
-export type Layer = DrawLayer | TextLayer;
+export interface ImageLayer extends LayerBase {
+  kind: 'image';
+  blob: Blob;
+  x: number; // 왼쪽 위 (회전 전)
+  y: number;
+  w: number;
+  h: number;
+  rot: number; // 라디안, 가운데 기준
+}
+
+export type Layer = DrawLayer | TextLayer | ImageLayer;
 
 export interface Cut {
   id: string;
@@ -67,6 +77,10 @@ export const verTag = (v: number): string => 'V' + pad(v, 2);
 
 export function newDrawLayer(name = '그림 1'): DrawLayer {
   return { id: uid(), kind: 'draw', name, visible: true, opacity: 1, blob: null, canvas: null, rev: 0, savedRev: 0 };
+}
+
+export function newImageLayer(blob: Blob, x: number, y: number, w: number, h: number, name = '이미지'): ImageLayer {
+  return { id: uid(), kind: 'image', name, visible: true, opacity: 1, blob, x, y, w, h, rot: 0 };
 }
 
 export function newTextLayer(name = '글자 1'): TextLayer {

@@ -172,14 +172,18 @@ function setupDrag(handle: HTMLElement, c: Cut) {
   handle.addEventListener('pointercancel', () => { over?.classList.remove('dropbefore', 'dropafter'); over = null; handle.closest('.cut')?.classList.remove('dragging'); });
 }
 
-$('btnAddCut').addEventListener('click', async () => {
+$('btnAddCut').addEventListener('click', () => addBlankCut());
+$('btnCutAddTop').addEventListener('click', () => addBlankCut());
+async function addBlankCut() {
   const c = newCut(nextCutNo(project));
   const idx = project.cuts.findIndex((x) => x.id === project.currentCutId);
   project.cuts.splice(idx + 1, 0, c);
   await makeThumb(c);
   renderCuts();
-  selectCut(c.id);
-});
+  await selectCut(c.id);
+  scheduleSave();
+  toast(`${c.no} 컷을 추가했습니다`);
+}
 $('btnDupCut').addEventListener('click', () => guard('복제 중…', async () => {
   const s = current();
   if (!s) return;
@@ -188,7 +192,8 @@ $('btnDupCut').addEventListener('click', () => guard('복제 중…', async () =
     ...s, id: uid(), no: s.no + '_2', thumbUrl: '', modified: true,
     layers: s.layers.map((l) => (l.kind === 'draw'
       ? { ...l, id: uid(), canvas: null, rev: 0, savedRev: 0 }
-      : { ...l, id: uid(), items: l.items.map((t) => ({ ...t, id: uid() })) })),
+      : l.kind === 'image' ? { ...l, id: uid() }
+        : { ...l, id: uid(), items: l.items.map((t) => ({ ...t, id: uid() })) })),
   };
   c.activeLayerId = c.layers[c.layers.length - 1]?.id || '';
   project.cuts.splice(project.cuts.indexOf(s) + 1, 0, c);
@@ -196,7 +201,9 @@ $('btnDupCut').addEventListener('click', () => guard('복제 중…', async () =
   renderCuts();
   await selectCut(c.id);
 }));
-$('btnDelCut').addEventListener('click', async () => {
+$('btnDelCut').addEventListener('click', () => deleteCurrentCut());
+$('btnCutDelTop').addEventListener('click', () => deleteCurrentCut());
+async function deleteCurrentCut() {
   const c = current();
   if (!c || !confirm(`${c.no} 컷을 삭제할까요?`)) return;
   const i = project.cuts.indexOf(c);
@@ -207,7 +214,7 @@ $('btnDelCut').addEventListener('click', async () => {
   if (next) await selectCut(next.id);
   else await editor.showCut(null);
   scheduleSave();
-});
+}
 
 /* ================= 컷 정보 ================= */
 const cutNo = $<HTMLInputElement>('cutNo'), cutDur = $<HTMLInputElement>('cutDur');
@@ -257,7 +264,7 @@ function renderLayers() {
   for (const l of [...c.layers].reverse()) {
     const d = document.createElement('div');
     d.className = 'layer' + (l === active ? ' on' : '');
-    d.innerHTML = `<button class="eye" title="보이기/숨기기">${l.visible ? '👁' : '—'}</button><input class="lname" /><span class="kind">${l.kind === 'draw' ? '그림' : '글자'}</span>`;
+    d.innerHTML = `<button class="eye" title="보이기/숨기기">${l.visible ? '👁' : '—'}</button><input class="lname" /><span class="kind">${l.kind === 'draw' ? '그림' : l.kind === 'image' ? '이미지' : '글자'}</span>`;
     const name = d.querySelector('.lname') as HTMLInputElement;
     name.value = l.name;
     name.addEventListener('change', () => { l.name = name.value; scheduleSave(); });
@@ -300,20 +307,14 @@ $('btnLayerUp').addEventListener('click', () => moveLayer(1));
 $('btnLayerDown').addEventListener('click', () => moveLayer(-1));
 $('btnLayerClear').addEventListener('click', () => {
   const l = editor.activeLayer();
-  if (l && confirm(`"${l.name}" 레이어를 비울까요? (실행 취소 가능)`)) editor.clearActiveLayer();
+  if (l && confirm(l.kind === 'image' ? `"${l.name}" 이미지를 지울까요? (실행 취소 가능)` : `"${l.name}" 레이어를 비울까요? (실행 취소 가능)`)) editor.clearActiveLayer();
 });
 $('btnLayerDel').addEventListener('click', () => {
   const c = current(), l = editor.activeLayer();
   if (!c || !l) return;
   if (c.layers.length <= 1) { toast('레이어가 하나뿐이라 지울 수 없습니다'); return; }
-  if (!confirm(`"${l.name}" 레이어를 삭제할까요? (되돌릴 수 없음)`)) return;
-  c.layers.splice(c.layers.indexOf(l), 1);
-  c.activeLayerId = c.layers[c.layers.length - 1].id;
-  c.modified = true;
-  renderLayers();
-  editor.render();
-  scheduleThumb();
-  scheduleSave();
+  if (!confirm(`"${l.name}" 레이어를 삭제할까요? (실행 취소 가능)`)) return;
+  editor.removeLayer(l);
 });
 
 /* ================= 도구 ================= */
@@ -340,12 +341,15 @@ for (const c of SWATCHES) {
 colorIn.addEventListener('input', () => setColor(colorIn.value));
 
 function setTool(t: Tool) {
-  if (t !== 'text') { editor.commitTextEdit(); editor.selText = null; editor.render(); }
+  if (t !== 'text') editor.commitTextEdit();
+  if (t !== 'text' && t !== 'select') editor.selText = null;
+  if (t !== 'select') editor.selImg = null;
+  editor.render();
   editor.tool = t;
   document.querySelectorAll<HTMLElement>('#tools .tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   if (t === 'pen' || t === 'eraser') { sizeIn.min = '1'; sizeIn.max = t === 'pen' ? '80' : '200'; sizeIn.value = String(editor.sizes[t]); }
   else if (t === 'text') { sizeIn.min = '8'; sizeIn.max = '200'; sizeIn.value = String(editor.textSize); }
-  sizeIn.disabled = t === 'hand';
+  sizeIn.disabled = t === 'hand' || t === 'select';
   updateSizeDot();
 }
 document.querySelectorAll<HTMLElement>('#tools .tool').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool as Tool)));
@@ -460,6 +464,8 @@ async function importFiles(files: File[], target: 'base' | 'ref') {
   }
   let created = 0, updated = 0;
   const touched: Cut[] = [];
+  // 번호 없는 그림은 지금 컷 바로 뒤에 차례로 끼워 넣는다
+  let looseAt = project.cuts.findIndex((x) => x.id === project.currentCutId) + 1 || project.cuts.length;
   for (let i = 0; i < items.length; i++) {
     busy(true, `불러오는 중… ${i + 1}/${items.length}`);
     const it = items[i];
@@ -470,14 +476,18 @@ async function importFiles(files: File[], target: 'base' | 'ref') {
     if (!c) {
       c = newCut(no, bmp.width, bmp.height);
       const pos = project.cuts.findIndex((x) => cutOrder(x.no) > cutOrder(no));
-      if (pos < 0 || !it.no) project.cuts.push(c);
-      else project.cuts.splice(pos, 0, c);
+      if (!it.no) project.cuts.splice(looseAt++, 0, c);
+      else if (pos < 0) project.cuts.push(c);
+      else {
+        project.cuts.splice(pos, 0, c);
+        if (pos < looseAt) looseAt++;
+      }
       created++;
     } else updated++;
     if (target === 'base') {
       c.base = blob;
       c.baseName = it.file.name;
-      if (!c.layers.some((l) => (l.kind === 'draw' && (l.blob || l.canvas)) || (l.kind === 'text' && l.items.length))) {
+      if (!c.layers.some((l) => (l.kind === 'draw' && (l.blob || l.canvas)) || (l.kind === 'text' && l.items.length) || l.kind === 'image')) {
         c.w = bmp.width;
         c.h = bmp.height;
       }
@@ -504,6 +514,97 @@ async function importFiles(files: File[], target: 'base' | 'ref') {
   await saveNow();
   toast(`${target === 'base' ? '원본' : '비교용'} ${items.length}장: 새 컷 ${created}, 갱신 ${updated}` + (skipped.length ? `, 건너뜀 ${skipped.length}` : ''), 4000);
 }
+
+/* ================= 이미지 넣기 · 붙여넣기 ================= */
+const dlgPlace = $<HTMLDialogElement>('dlgPlace');
+let pending: { blobs: Blob[]; names: string[] } | null = null;
+
+function placeImages(blobs: Blob[], names: string[]) {
+  if (!blobs.length) return;
+  if (!current()) { pending = { blobs, names }; doPlace('newcut'); return; }
+  pending = { blobs, names };
+  const pv = $('placePreview');
+  pv.innerHTML = '';
+  for (const b of blobs.slice(0, 6)) {
+    const im = document.createElement('img');
+    im.src = URL.createObjectURL(b);
+    im.onload = () => URL.revokeObjectURL(im.src);
+    pv.appendChild(im);
+  }
+  $('placeInfo').textContent = blobs.length > 1 ? `${blobs.length}장` : names[0] || '';
+  dlgPlace.showModal();
+}
+$('placeCancel').addEventListener('click', () => { pending = null; dlgPlace.close(); });
+$('placeOnCut').addEventListener('click', () => doPlace('oncut'));
+$('placeNewCut').addEventListener('click', () => doPlace('newcut'));
+
+async function doPlace(where: 'oncut' | 'newcut') {
+  const p = pending;
+  pending = null;
+  if (dlgPlace.open) dlgPlace.close();
+  if (!p) return;
+  await guard('이미지 넣는 중…', async () => {
+    if (where === 'oncut') {
+      for (let i = 0; i < p.blobs.length; i++) {
+        const nm = (p.names[i] || '이미지').replace(/\.[^.]+$/, '').slice(0, 20);
+        await editor.insertImage(p.blobs[i], nm);
+      }
+      setTool('select');
+      toast('이미지를 올렸습니다. 끌어서 옮기고, 모서리로 크기, 위쪽 동그라미로 회전합니다.', 4000);
+      return;
+    }
+    let at = project.cuts.findIndex((x) => x.id === project.currentCutId) + 1 || project.cuts.length;
+    let last: Cut | null = null;
+    for (let i = 0; i < p.blobs.length; i++) {
+      const bm = await createImageBitmap(p.blobs[i]);
+      const c = newCut(nextCutNo(project), bm.width, bm.height);
+      bm.close();
+      c.base = p.blobs[i];
+      c.baseName = p.names[i] || '붙여넣기';
+      project.cuts.splice(at++, 0, c);
+      await makeThumb(c);
+      last = c;
+    }
+    renderCuts();
+    if (last) await selectCut(last.id);
+    await saveNow();
+    toast(`새 컷 ${p.blobs.length}개를 넣었습니다`);
+  });
+}
+
+$('btnInsertImg').addEventListener('click', () => $('fileInsert').click());
+$<HTMLInputElement>('fileInsert').addEventListener('change', async (e) => {
+  const inp = e.target as HTMLInputElement;
+  const files = [...(inp.files || [])];
+  inp.value = '';
+  const blobs = await Promise.all(files.map(async (f) => new Blob([await f.arrayBuffer()], { type: f.type || 'image/png' })));
+  placeImages(blobs, files.map((f) => f.name));
+});
+
+$('btnPaste').addEventListener('click', async () => {
+  if (!navigator.clipboard?.read) { toast('이 브라우저는 붙여넣기 버튼을 지원하지 않습니다. Ctrl+V를 써 보세요.'); return; }
+  try {
+    const items = await navigator.clipboard.read();
+    const blobs: Blob[] = [];
+    for (const it of items) {
+      const type = it.types.find((t) => t.startsWith('image/'));
+      if (type) blobs.push(await it.getType(type));
+    }
+    if (!blobs.length) { toast('클립보드에 이미지가 없습니다. 이미지를 "복사"한 뒤 눌러 주세요.'); return; }
+    placeImages(blobs, blobs.map(() => '붙여넣기'));
+  } catch (e) {
+    console.error(e);
+    toast('클립보드를 읽지 못했습니다. 브라우저가 묻는 "클립보드 허용"을 눌러 주세요.', 4000);
+  }
+});
+
+window.addEventListener('paste', (e) => {
+  if (typing()) return;
+  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+  if (!files.length) return;
+  e.preventDefault();
+  placeImages(files.map((f) => new Blob([f], { type: f.type })), files.map((f) => f.name || '붙여넣기'));
+});
 
 /* ================= 저장 ================= */
 const writtenThisSession = new Set<string>();
@@ -680,6 +781,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'e') setTool('eraser');
   else if (k === 't') setTool('text');
   else if (k === 'h') setTool('hand');
+  else if (k === 'v') setTool('select');
   else if (k === '0') editor.fit();
   else if (k === ' ') { editor.spaceDown = true; e.preventDefault(); }
   else if (k === 'delete' || k === 'backspace') editor.deleteSelectedText();

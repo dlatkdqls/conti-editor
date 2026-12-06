@@ -111,6 +111,8 @@ dialog {
 dialog::backdrop { background: #0008; }
 dialog h3 { margin-top: 0; }
 dialog .col button { text-align: left; }
+.placeprev { display: flex; gap: 6px; flex-wrap: wrap; max-width: 420px; }
+.placeprev img { height: 90px; max-width: 160px; object-fit: contain; background: #fff; border-radius: 4px; }
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50;
   background: #000d; color: #fff; padding: 10px 16px; border-radius: 10px; max-width: 80vw; font-size: 14px;
