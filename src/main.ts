@@ -2713,8 +2713,11 @@ let tlStepN = Math.max(1, Math.min(999, +(localStorage.getItem('tlStepN') || 10)
 function stepHead(dir: -1 | 1, big: boolean) {
   if (tlp.playing) tlPause();
   const fps = fpsOf();
-  const f = Math.round(tlp.t * fps) + dir * (big ? tlStepN : 1);
+  const n = big ? tlStepN : 1;
+  const f = Math.round(tlp.t * fps) + dir * n;
   tlSeek(f / fps);
+  // 옮긴 자리 소리를 잠깐 (옮긴 프레임만큼, 0.07~0.3초)
+  scrubSnd(Math.min(0.3, Math.max(0.07, n / fps)));
 }
 function parseDur(v: string, fps: number): number | null {
   v = v.trim();
@@ -2914,9 +2917,9 @@ $('tlSetOut').addEventListener('click', () => setInOut('out', tlp.t));
 $('tlClrIO').addEventListener('click', () => { project.inPoint = 0; project.duration = 0; layoutTimeline(); scheduleSave(); toast('인·아웃을 지웠습니다 (처음~끝 전체)', 1500); });
 $('tlEdit').addEventListener('click', () => tlExit(true));
 $('tlPreview').addEventListener('click', () => { if (tlp.playing) tlPause(); else tlPlay(); });
-function scrubSnd() {
+function scrubSnd(len?: number) {
   if (!$<HTMLInputElement>('tlScrubSnd').checked) return;
-  tlp.audio.scrub(project, project.cuts, layoutCuts(project.cuts).starts, tlp.t);
+  tlp.audio.scrub(project, project.cuts, layoutCuts(project.cuts).starts, tlp.t, len);
 }
 // 눈금을 누르고 끌면 재생 막대가 따라온다
 {
@@ -2957,7 +2960,7 @@ function jumpEdge(dir: -1 | 1) {
   const cur = Math.round(tlp.t * fps);
   const to = dir > 0 ? fs.find((f) => f > cur + 1) : [...fs].reverse().find((f) => f < cur - 1);
   if (to === undefined) { toast(dir > 0 ? '뒤에 더 건너뛸 자리가 없습니다' : '맨 앞입니다', 1000); return; }
-  tlSeek(to / fps);
+  tlSeek(to / fps);  scrubSnd(0.15);
 }
 function headSnap(t: number): number {
   const head = $('tlHead');

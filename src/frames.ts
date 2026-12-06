@@ -257,7 +257,7 @@ export class AudioSync {
 
   /** 재생 막대를 끌 때 그 자리 소리를 잠깐 들려준다 */
   private lastScrub = 0;
-  scrub(p: Project, cuts: Cut[], starts: number[], t: number) {
+  scrub(p: Project, cuts: Cut[], starts: number[], t: number, len = 0.09) {
     const now = performance.now();
     if (now - this.lastScrub < 45) return;
     this.lastScrub = now;
@@ -277,7 +277,7 @@ export class AudioSync {
         const s = ctx.createBufferSource();
         s.buffer = buf;
         const g = ctx.createGain();
-        const at = ctx.currentTime, len = 0.09, v = Math.max(0, Math.min(1, vol));
+        const at = ctx.currentTime, v = Math.max(0, Math.min(1, vol));
         g.gain.setValueAtTime(0, at);
         g.gain.linearRampToValueAtTime(v, at + 0.008);
         g.gain.setValueAtTime(v, at + len - 0.015);
