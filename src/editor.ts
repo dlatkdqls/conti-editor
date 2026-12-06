@@ -1,5 +1,5 @@
 // 편집 화면: 그리기(S펜 필압), 지우개, 글자, 화면 이동·확대, 실행 취소
-import { newDrawLayer, newImageLayer, newTextLayer, uid, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
+import { newDrawLayer, newImageLayer, newTextLayer, uid, type Persp, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
 import { bitmap, drawImageLayer, drawText, textBox } from './render';
 import { flushLayer } from './storage';
 import { outline, recognize } from './shapes';
@@ -55,6 +55,13 @@ export class Editor {
   smoothing = +(localStorage.getItem('smoothing') || 0);
   /** 펜을 떼지 않고 멈추면 직선·원·세모·네모로 바꾼다 */
   autoShape = localStorage.getItem('autoShape') !== '0';
+  /** 펜 끝 모양 */
+  tip: 'round' | 'square' = localStorage.getItem('tip') === 'square' ? 'square' : 'round';
+  /** 투시 가이드 */
+  perspOn = localStorage.getItem('perspOn') === '1';
+  perspN: 1 | 2 | 3 = (+(localStorage.getItem('perspN') || 2) as 1 | 2 | 3) || 2;
+  perspRays = +(localStorage.getItem('perspRays') || 36);
+  private vpDrag: { id: number; i: number } | null = null;
   penSeen = localStorage.getItem('penSeen') === '1';
 
   private ctx: CanvasRenderingContext2D;
@@ -156,6 +163,7 @@ export class Editor {
     this.lastW = cut.w;
     this.lastH = cut.h;
     if (!this.fitted || this.autoFit || sizeChanged) this.fit();
+    this.ensurePersp();
     this.render();
     this.ev.history();
   }
@@ -390,6 +398,7 @@ export class Editor {
         } else for (const t of l.items) if (t.text) drawText(g, t);
         g.globalAlpha = 1;
       }
+      if (this.perspOn) this.paintPersp(g, c);
       if (this.selImg && c.layers.includes(this.selImg)) this.paintImgSel(g, this.selImg);
       const sel = this.textEdit || this.selText;
       if (sel) {
@@ -444,6 +453,11 @@ export class Editor {
     if (!this.cut) return;
     const type = e.pointerType;
     // 스포이드 (PC에서는 펜을 든 채 Alt+클릭도 된다)
+    // 투시 소실점 끌기
+    if (this.perspOn && this.cut.persp && !(type === 'touch' && (this.penDown || this.touches.size)) && !(type === 'mouse' && e.button !== 0)) {
+      const i = this.hitVP(e);
+      if (i >= 0) { this.vpDrag = { id: e.pointerId, i }; this.capture(e.pointerId); return; }
+    }
     if (this.tool === 'picker' || (type === 'mouse' && e.altKey && e.button === 0 && this.tool === 'pen')) {
       if (type === 'touch' && this.penDown) return;
       this.pickAt(e);
@@ -490,6 +504,14 @@ export class Editor {
   }
 
   private onMove(e: PointerEvent) {
+    if (this.vpDrag && this.vpDrag.id === e.pointerId && this.cut?.persp) {
+      const ps = this.cut.persp, p = this.toCut(e);
+      ps.vps[this.vpDrag.i] = { x: p.x, y: p.y };
+      // 2점·3점: 1·2번 소실점은 같은 지평선 위에 둔다
+      if (ps.n >= 2 && this.vpDrag.i < 2) ps.vps[1 - this.vpDrag.i].y = p.y;
+      this.render();
+      return;
+    }
     if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.gesture) { this.moveGesture(); return; }
@@ -521,6 +543,12 @@ export class Editor {
   }
 
   private onUp(e: PointerEvent, cancelled = false) {
+    if (this.vpDrag && this.vpDrag.id === e.pointerId) {
+      this.vpDrag = null;
+      if (e.pointerType === 'pen') this.penDown = false;
+      this.ev.change('layers');
+      return;
+    }
     if (e.pointerType === 'pen') this.penDown = false;
     if (e.pointerType === 'touch') {
       this.touches.delete(e.pointerId);
@@ -687,7 +715,8 @@ export class Editor {
       g.save();
       this.segStyle(g, w);
       g.beginPath();
-      g.arc(p.x, p.y, w / 2, 0, Math.PI * 2);
+      if (this.capOf(s) === 'square') g.rect(p.x - w / 2, p.y - w / 2, w, w);
+      else g.arc(p.x, p.y, w / 2, 0, Math.PI * 2);
       g.fill();
       g.restore();
     } else if (n === 2) {
@@ -721,8 +750,8 @@ export class Editor {
     g.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
     g.strokeStyle = this.color;
     g.fillStyle = this.color;
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
+    g.lineCap = this.capOf(s);
+    g.lineJoin = this.capOf(s) === 'square' ? 'miter' : 'round';
     if (s.kind === 'brush' && !s.erase) { g.shadowColor = this.color; g.shadowBlur = w * 0.35; }
   }
 
@@ -779,12 +808,12 @@ export class Editor {
     g.save();
     g.strokeStyle = s.pattern || this.color;
     g.fillStyle = s.pattern || this.color;
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
+    g.lineCap = this.capOf(s);
+    g.lineJoin = this.capOf(s) === 'square' ? 'miter' : 'round';
     if (s.kind === 'water') { g.shadowColor = this.color; g.shadowBlur = P[n - 1].w * 0.5; }
     const mid = (a: Pt, b: Pt) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
     g.beginPath();
-    if (n === 1) { g.arc(P[0].x, P[0].y, P[0].w / 2, 0, Math.PI * 2); g.fill(); g.restore(); return; }
+    if (n === 1) { if (this.capOf(s) === 'square') g.rect(P[0].x - P[0].w / 2, P[0].y - P[0].w / 2, P[0].w, P[0].w); else g.arc(P[0].x, P[0].y, P[0].w / 2, 0, Math.PI * 2); g.fill(); g.restore(); return; }
     if (n === 2) { const m = mid(P[0], P[1]); g.moveTo(P[0].x, P[0].y); g.lineTo(m.x, m.y); g.lineWidth = (P[0].w + P[1].w) / 2; }
     else {
       const m1 = mid(P[n - 3], P[n - 2]), m2 = mid(P[n - 2], P[n - 1]);
@@ -804,7 +833,7 @@ export class Editor {
     if (n >= 2) {
       bg.save();
       bg.strokeStyle = s.pattern || this.color;
-      bg.lineCap = 'round';
+      bg.lineCap = this.capOf(s);
       bg.lineWidth = P[n - 1].w;
       if (s.kind === 'water') { bg.shadowColor = this.color; bg.shadowBlur = P[n - 1].w * 0.5; }
       bg.beginPath();
@@ -837,6 +866,114 @@ export class Editor {
     const x = Math.max(0, Math.floor(s.minX)), y = Math.max(0, Math.floor(s.minY));
     const x2 = Math.min(c.w, Math.ceil(s.maxX)), y2 = Math.min(c.h, Math.ceil(s.maxY));
     return { x, y, w: x2 - x, h: y2 - y };
+  }
+
+  private capOf(s: NonNullable<Editor['stroke']>): CanvasLineCap { return !s.erase && this.tip === 'square' ? 'square' : 'round'; }
+
+  /* ---- 투시 가이드 ---- */
+  static defaultPersp(c: Cut, n: 1 | 2 | 3): Persp {
+    const hy = c.h * 0.42;
+    const vps = n === 1 ? [{ x: c.w / 2, y: hy }]
+      : n === 2 ? [{ x: c.w * 0.08, y: hy }, { x: c.w * 0.92, y: hy }]
+        : [{ x: c.w * 0.08, y: hy }, { x: c.w * 0.92, y: hy }, { x: c.w / 2, y: c.h * 0.95 }];
+    return { n, vps };
+  }
+
+  /** 이 컷의 투시를 n점으로 (기존 소실점은 살린다) */
+  setPerspN(n: 1 | 2 | 3) {
+    this.perspN = n;
+    localStorage.setItem('perspN', String(n));
+    const c = this.cut;
+    if (!c) return;
+    const d = Editor.defaultPersp(c, n);
+    const old = c.persp?.vps || [];
+    if (old.length === 1 && n >= 2) d.vps[0].y = d.vps[1].y = old[0].y; // 지평선 높이는 이어받기
+    c.persp = { n, vps: d.vps.map((v, i) => (old[i] && !(old.length === 1 && n >= 2) ? { ...old[i] } : v)) };
+    if (n >= 2) c.persp.vps[1].y = c.persp.vps[0].y;
+    this.render();
+    this.ev.change('layers');
+  }
+
+  resetPersp() {
+    const c = this.cut;
+    if (!c) return;
+    c.persp = Editor.defaultPersp(c, this.perspN);
+    this.render();
+    this.ev.change('layers');
+  }
+
+  /** 가이드를 켰는데 이 컷에 소실점이 없으면 기본 위치로 만든다 */
+  ensurePersp() {
+    const c = this.cut;
+    if (c && this.perspOn && !c.persp) { c.persp = Editor.defaultPersp(c, this.perspN); this.ev.change('layers'); }
+  }
+
+  private hitVP(e: PointerEvent): number {
+    const ps = this.cut?.persp;
+    if (!ps) return -1;
+    const r = this.view.getBoundingClientRect();
+    const lim = e.pointerType === 'mouse' ? 14 : 26;
+    for (let i = ps.vps.length - 1; i >= 0; i--) {
+      const v = ps.vps[i];
+      const sx = r.left + this.ox + v.x * this.scale, sy = r.top + this.oy + v.y * this.scale;
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) < lim) return i;
+    }
+    return -1;
+  }
+
+  private paintPersp(g: CanvasRenderingContext2D, c: Cut) {
+    if (!c.persp) { c.persp = Editor.defaultPersp(c, this.perspN); }
+    const ps = c.persp;
+    const s = this.scale;
+    const R = Math.max(c.w, c.h) * 6;
+    const COL = ['#e53935', '#1e88e5', '#2e7d32'];
+    g.save();
+    g.lineWidth = 1 / s;
+    // 지평선
+    g.strokeStyle = 'rgba(255,152,0,0.9)';
+    g.lineWidth = 1.6 / s;
+    g.beginPath();
+    const a = ps.vps[0], b = ps.vps[1] || { x: a.x + 1, y: a.y };
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
+    g.moveTo(a.x - (dx / L) * R, a.y - (dy / L) * R);
+    g.lineTo(a.x + (dx / L) * R, a.y + (dy / L) * R);
+    g.stroke();
+    // 소실점에서 뻗는 선
+    g.lineWidth = 1 / s;
+    const n = Math.max(4, this.perspRays);
+    ps.vps.forEach((v, i) => {
+      g.strokeStyle = COL[i] + '66';
+      g.beginPath();
+      for (let k = 0; k < n; k++) {
+        const t = (k / n) * Math.PI * 2;
+        g.moveTo(v.x, v.y);
+        g.lineTo(v.x + Math.cos(t) * R, v.y + Math.sin(t) * R);
+      }
+      g.stroke();
+    });
+    // 1점 투시는 수평·수직 기준선도
+    if (ps.n === 1) {
+      g.strokeStyle = 'rgba(120,120,120,0.35)';
+      g.beginPath();
+      for (let k = 1; k < 6; k++) { const x = (c.w * k) / 6; g.moveTo(x, 0); g.lineTo(x, c.h); }
+      g.stroke();
+    }
+    // 손잡이
+    ps.vps.forEach((v, i) => {
+      g.fillStyle = '#fff';
+      g.strokeStyle = COL[i];
+      g.lineWidth = 2.5 / s;
+      g.beginPath();
+      g.arc(v.x, v.y, 10 / s, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.fillStyle = COL[i];
+      g.font = `bold ${12 / s}px sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(String(i + 1), v.x, v.y + 0.5 / s);
+    });
+    g.restore();
   }
 
   /* ---- 멈추면 모양 만들기 ---- */

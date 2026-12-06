@@ -65,7 +65,7 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     sound: ref(c.id + '.snd', c.sound), soundName: c.soundName,
     thumb: ref(c.id + '.thumb', c.thumb),
     baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
-    memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified,
+    memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified, persp: c.persp || null,
     layers: c.layers.map((l) =>
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.layer', l.blob) }
@@ -101,6 +101,7 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
       baseVisible: c.baseVisible !== false,
       layers, activeLayerId: c.activeLayerId || layers[0]?.id || '',
       memo: c.memo || '', dialogue: c.dialogue || '', duration: c.duration ?? 3, modified: !!c.modified,
+      persp: c.persp && Array.isArray(c.persp.vps) ? c.persp : null,
     } as Cut;
   });
   return { name: j.name || 'CONTI_STB', version: j.version || 1, cuts, currentCutId: j.currentCutId || cuts[0]?.id || '', fps: j.fps || 24 };

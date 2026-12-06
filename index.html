@@ -53,6 +53,7 @@
       <button id="btnPaste" title="클립보드 이미지 붙여넣기 (Ctrl+V)">📋 붙여넣기</button>
     </div>
     <span class="grow"></span>
+    <button id="btnPersp" class="tool" title="투시 가이드 (켜기/끄기 · 1·2·3점 · 소실점 옮기기)">📐 투시</button>
     <button id="btnPlay" class="accent" title="지금 컷부터 재생 (컷마다 정한 시간대로)">▶ 재생</button>
     <button id="btnNew" title="빈 장면으로 새로 만들기">📄 새로 만들기</button>
     <button id="btnImport" title="이미지·폴더 불러오기">📂 불러오기</button>
@@ -273,9 +274,26 @@
       <span class="row"><input id="optTaperOut" type="range" min="0" max="100" /><b id="optTaperOutV"></b></span></label>
     <label class="col small">손떨림 보정 <span class="dim">(0 = 손 움직임 그대로 · 올릴수록 부드럽게)</span>
       <span class="row"><input id="optSmooth" type="range" min="0" max="10" /><b id="optSmoothV"></b></span></label>
+    <div class="row small">펜 끝
+      <label><input type="radio" name="penTip" value="round" /> ● 둥글게</label>
+      <label><input type="radio" name="penTip" value="square" /> ■ 네모나게</label>
+    </div>
     <label class="small"><input id="optShape" type="checkbox" /> <b>멈추면 모양 만들기</b> — 펜을 떼지 않고 잠깐 멈추면 직선·원·타원·세모·네모로 정리</label>
     <p class="dim small">형광펜·연필·수채화는 시작·끝 굵기 대신 일정한 굵기로 그립니다.</p>
     <div class="row end"><button id="optReset">기본값</button><button id="optClose" class="primary">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgPersp">
+    <h3>📐 투시 가이드</h3>
+    <label><input id="perspShow" type="checkbox" /> <b>가이드 보기</b></label>
+    <div class="row wrap">
+      <label><input type="radio" name="perspN" value="1" /> 1점 투시</label>
+      <label><input type="radio" name="perspN" value="2" /> 2점 투시</label>
+      <label><input type="radio" name="perspN" value="3" /> 3점 투시</label>
+    </div>
+    <label class="col small">선 개수 <span class="row"><input id="perspRays" type="range" min="8" max="96" step="4" /><b id="perspRaysV"></b></span></label>
+    <p class="dim small">화면의 동그라미(1·2·3)를 끌어서 소실점을 옮깁니다. 2점·3점에서 1·2번을 위아래로 옮기면 지평선(주황 선)이 함께 움직입니다. 소실점은 컷마다 따로 기억되고, 가이드 선은 내보내기·영상에 나오지 않습니다. 소실점이 화면 밖에 있으면 두 손가락으로 축소하세요.</p>
+    <div class="row end"><button id="perspReset">이 컷 소실점 처음 위치로</button><button id="perspClose" class="primary">닫기</button></div>
   </dialog>
 
   <dialog id="dlgAsk">

@@ -54,7 +54,7 @@ const current = (): Cut | null => project.cuts.find((c) => c.id === project.curr
 /** 프로젝트 내용을 짧게 요약한 서명. 파일로 저장·열기 직후의 서명과 다르면 "저장 안 한 변경"이 있다 */
 function projectSig(p: Project): string {
   return JSON.stringify([p.name, p.fps, p.cuts.map((c) => [
-    c.id, c.no, c.memo, c.dialogue, c.duration, c.modified, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.sound?.size ?? 0, c.baseVisible,
+    c.id, c.no, c.memo, c.dialogue, c.duration, c.modified, c.persp, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.sound?.size ?? 0, c.baseVisible,
     c.layers.map((l) => [l.id, l.visible, l.opacity, l.kind === 'draw' ? [l.blob?.size ?? 0, l.rev !== l.savedRev]
       : l.kind === 'image' ? [l.x, l.y, l.w, l.h, l.rot] : l.items]),
   ])]);
@@ -233,7 +233,7 @@ $('btnDupCut').addEventListener('click', () => guard('복제 중…', async () =
   if (!s) return;
   await st.flushProject(project);
   const c: Cut = {
-    ...s, id: uid(), no: s.no + '_2', thumbUrl: '', modified: true,
+    ...s, id: uid(), no: s.no + '_2', thumbUrl: '', modified: true, persp: s.persp ? JSON.parse(JSON.stringify(s.persp)) : null,
     layers: s.layers.map((l) => (l.kind === 'draw'
       ? { ...l, id: uid(), canvas: null, rev: 0, savedRev: 0 }
       : l.kind === 'image' ? { ...l, id: uid() }
@@ -611,6 +611,49 @@ $('optClose').addEventListener('click', () => dlgPenOpt.close());
 $('optReset').addEventListener('click', () => {
   for (const [, key] of penOpts) { editor[key] = 0; localStorage.setItem(key, '0'); }
   renderPenOpt();
+});
+
+/* ---- 투시 가이드 ---- */
+const dlgPersp = $<HTMLDialogElement>('dlgPersp');
+function renderPersp() {
+  $('btnPersp').classList.toggle('on', editor.perspOn);
+  $<HTMLInputElement>('perspShow').checked = editor.perspOn;
+  const n = editor.cut?.persp?.n || editor.perspN;
+  document.querySelectorAll<HTMLInputElement>('input[name="perspN"]').forEach((r) => { r.checked = +r.value === n; });
+  $<HTMLInputElement>('perspRays').value = String(editor.perspRays);
+  $('perspRaysV').textContent = String(editor.perspRays);
+}
+$('btnPersp').addEventListener('click', () => {
+  // 처음 누르면 바로 켜고 설정 창을 연다
+  if (!editor.perspOn) { editor.perspOn = true; localStorage.setItem('perspOn', '1'); editor.ensurePersp(); editor.render(); }
+  renderPersp();
+  dlgPersp.showModal();
+});
+$<HTMLInputElement>('perspShow').addEventListener('change', (e) => {
+  editor.perspOn = (e.target as HTMLInputElement).checked;
+  localStorage.setItem('perspOn', editor.perspOn ? '1' : '0');
+  editor.ensurePersp();
+  editor.render();
+  renderPersp();
+});
+document.querySelectorAll<HTMLInputElement>('input[name="perspN"]').forEach((r) => r.addEventListener('change', () => {
+  editor.setPerspN(+r.value as 1 | 2 | 3);
+  renderPersp();
+}));
+$<HTMLInputElement>('perspRays').addEventListener('input', (e) => {
+  editor.perspRays = +(e.target as HTMLInputElement).value;
+  localStorage.setItem('perspRays', String(editor.perspRays));
+  editor.render();
+  renderPersp();
+});
+$('perspReset').addEventListener('click', () => { editor.resetPersp(); renderPersp(); });
+$('perspClose').addEventListener('click', () => dlgPersp.close());
+renderPersp();
+
+/* ---- 펜 끝 모양 ---- */
+document.querySelectorAll<HTMLInputElement>('input[name="penTip"]').forEach((r) => {
+  r.checked = r.value === editor.tip;
+  r.addEventListener('change', () => { editor.tip = r.value as 'round' | 'square'; localStorage.setItem('tip', editor.tip); });
 });
 
 $('btnUndo').addEventListener('click', () => editor.undo());

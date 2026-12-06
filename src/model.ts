@@ -58,10 +58,14 @@ export interface Cut {
   layers: Layer[];
   activeLayerId: string;
   memo: string;
+  persp: Persp | null; // 이 컷의 투시 소실점 (컷마다 따로 기억)
   dialogue: string;
   duration: number;
   modified: boolean;
 }
+
+/** 투시: n점 투시, 소실점 위치(컷 좌표) */
+export interface Persp { n: 1 | 2 | 3; vps: { x: number; y: number }[] }
 
 export interface Project {
   name: string; // 파일 이름 앞부분, 예: ABC_EP01_STB
@@ -99,7 +103,7 @@ export function newCut(no: string, w = 1920, h = 1080): Cut {
     baseVisible: true,
     layers: [draw, text], // 배열 뒤쪽이 위
     activeLayerId: draw.id,
-    memo: '', dialogue: '', duration: 3, modified: false,
+    memo: '', dialogue: '', duration: 3, modified: false, persp: null,
   };
 }
 
