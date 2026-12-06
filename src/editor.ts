@@ -2,6 +2,7 @@
 import { newDrawLayer, newImageLayer, newTextLayer, uid, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
 import { bitmap, drawImageLayer, drawText, textBox } from './render';
 import { flushLayer } from './storage';
+import { outline, recognize } from './shapes';
 import { BRUSHES, BRUSH_KINDS, brushWidth, oilBristles, pencilPattern, type BrushKind, type Pt } from './brushes';
 
 export type Tool = 'select' | 'pen' | 'eraser' | 'text' | 'hand' | 'picker';
@@ -33,6 +34,7 @@ export interface EditorEvents {
   zoom: (pct: number) => void;
   pen: () => void;
   pick: (hex: string) => void;
+  shape?: (name: string) => void;
 }
 
 export class Editor {
@@ -51,6 +53,8 @@ export class Editor {
   taperIn = +(localStorage.getItem('taperIn') || 0);
   taperOut = +(localStorage.getItem('taperOut') || 0);
   smoothing = +(localStorage.getItem('smoothing') || 0);
+  /** 펜을 떼지 않고 멈추면 직선·원·세모·네모로 바꾼다 */
+  autoShape = localStorage.getItem('autoShape') !== '0';
   penSeen = localStorage.getItem('penSeen') === '1';
 
   private ctx: CanvasRenderingContext2D;
@@ -80,9 +84,12 @@ export class Editor {
     id: number; layer: DrawLayer; erase: boolean; pts: Pt[]; kind: BrushKind;
     pattern: CanvasPattern | string | null; bristles: string[];
     sx: number; sy: number; rawX: number; rawY: number;
+    shaped: boolean; holdX: number; holdY: number; holdTimer: number;
     minX: number; minY: number; maxX: number; maxY: number; pointerType: string;
   } | null = null;
   private scratch = document.createElement('canvas');
+  /** 반투명 붓은 여기에 진하게 그려 두고, 화면·레이어에는 투명도를 줘서 얹는다 (획이 길어져도 느려지지 않게) */
+  private strokeBuf = document.createElement('canvas');
   private panDrag: { id: number; x: number; y: number; ox: number; oy: number } | null = null;
   private penDown = false;
   private textDrag: { id: number; item: TextItem; layer: TextLayer; dx: number; dy: number; before: TextItem[]; moved: boolean; sx: number; sy: number } | null = null;
@@ -372,7 +379,10 @@ export class Editor {
       for (const l of c.layers) {
         if (!l.visible) continue;
         g.globalAlpha = l.opacity;
-        if (l.kind === 'draw') { if (l.canvas) g.drawImage(l.canvas, 0, 0); }
+        if (l.kind === 'draw') {
+          if (l.canvas) g.drawImage(l.canvas, 0, 0);
+          if (this.stroke && this.stroke.layer === l && this.isBuf(this.stroke)) { g.globalAlpha = l.opacity * this.bufAlpha(); g.drawImage(this.strokeBuf, 0, 0); }
+        }
         else if (l.kind === 'image') {
           const b = this.imgBmp.get(l);
           if (b) drawImageLayer(g, l, b);
@@ -502,8 +512,10 @@ export class Editor {
       return;
     }
     if (this.stroke && this.stroke.id === e.pointerId) {
+      if (this.stroke.shaped) return; // 모양으로 바뀐 뒤에는 펜을 뗄 때까지 그대로
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
       for (const ce of evs.length ? evs : [e]) this.addPoint(ce);
+      this.holdCheck(e, false);
       this.render();
     }
   }
@@ -617,15 +629,20 @@ export class Editor {
     sg.clearRect(0, 0, c.w, c.h);
     sg.drawImage(layer.canvas, 0, 0);
     const kind: BrushKind = erase ? 'pen' : this.brush;
+    if (!erase && BRUSHES[kind].mode === 'path') {
+      if (this.strokeBuf.width !== c.w || this.strokeBuf.height !== c.h) { this.strokeBuf.width = c.w; this.strokeBuf.height = c.h; }
+      else this.strokeBuf.getContext('2d')!.clearRect(0, 0, c.w, c.h);
+    }
     const lg = layer.canvas.getContext('2d')!;
     this.stroke = {
       id: e.pointerId, layer, erase, pts: [], kind,
       pattern: kind === 'pencil' ? pencilPattern(lg, this.color) : null,
       bristles: kind === 'oil' ? oilBristles(this.color) : [],
-      sx: NaN, sy: NaN, rawX: 0, rawY: 0,
+      sx: NaN, sy: NaN, rawX: 0, rawY: 0, shaped: false, holdX: e.clientX, holdY: e.clientY, holdTimer: 0,
       minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, pointerType: e.pointerType,
     };
     this.addPoint(e);
+    this.holdCheck(e, true);
     this.render();
   }
 
@@ -659,10 +676,10 @@ export class Editor {
     // 시작을 가늘게
     if (!s.erase && this.taperIn > 0) w *= Math.min(1, 0.08 + 0.92 * (d / this.taperLen(this.taperIn)));
     s.pts.push({ x: p.x, y: p.y, w, p: pr, d });
-    const r = w / 2 + (s.kind === 'brush' ? w * 0.4 : 0) + 3;
+    const r = w / 2 + (s.kind === 'brush' ? w * 0.4 : s.kind === 'water' ? w * 0.8 : 0) + 3;
     s.minX = Math.min(s.minX, p.x - r); s.minY = Math.min(s.minY, p.y - r);
     s.maxX = Math.max(s.maxX, p.x + r); s.maxY = Math.max(s.maxY, p.y + r);
-    if (!s.erase && BRUSHES[s.kind].mode === 'path') { this.redrawPath(false); return; }
+    if (this.isBuf(s)) { this.bufPoint(); return; }
     const g = s.layer.canvas!.getContext('2d')!;
     const n = s.pts.length;
     if (n === 1) {
@@ -741,52 +758,69 @@ export class Editor {
     g.restore();
   }
 
-  /** 반투명 붓(연필·형광펜·수채화): 획 전체를 다시 그려 겹친 곳이 진해지지 않게 한다 */
-  private redrawPath(final: boolean) {
+  private isBuf(st: NonNullable<Editor['stroke']>): boolean { return !st.erase && BRUSHES[st.kind].mode === 'path'; }
+
+  /** 반투명 붓의 투명도 */
+  private bufAlpha(): number {
     const s = this.stroke!;
-    const g = s.layer.canvas!.getContext('2d')!;
+    if (s.kind === 'marker') return 0.4;
+    if (s.kind === 'water') return 0.3;
+    const n = Math.min(s.pts.length, 60);
+    let t = 0;
+    for (let i = s.pts.length - n; i < s.pts.length; i++) t += s.pts[i].p;
+    return 0.35 + 0.6 * (n ? t / n : 1);
+  }
+
+  /** 반투명 붓: 새로 들어온 조각만 버퍼에 진하게 그린다 */
+  private bufPoint() {
+    const s = this.stroke!;
+    const g = this.strokeBuf.getContext('2d')!;
+    const P = s.pts, n = P.length;
+    g.save();
+    g.strokeStyle = s.pattern || this.color;
+    g.fillStyle = s.pattern || this.color;
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    if (s.kind === 'water') { g.shadowColor = this.color; g.shadowBlur = P[n - 1].w * 0.5; }
+    const mid = (a: Pt, b: Pt) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    g.beginPath();
+    if (n === 1) { g.arc(P[0].x, P[0].y, P[0].w / 2, 0, Math.PI * 2); g.fill(); g.restore(); return; }
+    if (n === 2) { const m = mid(P[0], P[1]); g.moveTo(P[0].x, P[0].y); g.lineTo(m.x, m.y); g.lineWidth = (P[0].w + P[1].w) / 2; }
+    else {
+      const m1 = mid(P[n - 3], P[n - 2]), m2 = mid(P[n - 2], P[n - 1]);
+      g.moveTo(m1.x, m1.y);
+      g.quadraticCurveTo(P[n - 2].x, P[n - 2].y, m2.x, m2.y);
+      g.lineWidth = (P[n - 3].w + P[n - 2].w + P[n - 1].w) / 3;
+    }
+    g.stroke();
+    g.restore();
+  }
+
+  /** 반투명 붓 획을 끝낸다: 마지막 조각을 잇고 버퍼를 레이어에 얹는다 */
+  private redrawPath(_final: boolean) {
+    const s = this.stroke!;
+    const P = s.pts, n = P.length;
+    const bg = this.strokeBuf.getContext('2d')!;
+    if (n >= 2) {
+      bg.save();
+      bg.strokeStyle = s.pattern || this.color;
+      bg.lineCap = 'round';
+      bg.lineWidth = P[n - 1].w;
+      if (s.kind === 'water') { bg.shadowColor = this.color; bg.shadowBlur = P[n - 1].w * 0.5; }
+      bg.beginPath();
+      bg.moveTo((P[n - 2].x + P[n - 1].x) / 2, (P[n - 2].y + P[n - 1].y) / 2);
+      bg.lineTo(P[n - 1].x, P[n - 1].y);
+      bg.stroke();
+      bg.restore();
+    }
     const r = this.bbox();
     if (r.w <= 0 || r.h <= 0) return;
-    g.clearRect(r.x, r.y, r.w, r.h);
-    g.drawImage(this.scratch, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
-    const pts = s.pts;
-    const avgW = pts.reduce((t, q) => t + q.w, 0) / pts.length;
-    const avgP = pts.reduce((t, q) => t + q.p, 0) / pts.length;
-    const path = () => {
-      g.beginPath();
-      g.moveTo(pts[0].x, pts[0].y);
-      if (pts.length === 1) { g.lineTo(pts[0].x + 0.01, pts[0].y); return; }
-      for (let i = 1; i < pts.length - 1; i++) {
-        g.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
-      }
-      g.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
-    };
+    const g = s.layer.canvas!.getContext('2d')!;
     g.save();
-    g.lineJoin = 'round';
-    g.lineCap = 'round';
-    if (s.kind === 'pencil') {
-      g.strokeStyle = s.pattern || this.color;
-      g.globalAlpha = 0.35 + 0.6 * avgP;
-      g.lineWidth = avgW;
-      path(); g.stroke();
-    } else if (s.kind === 'marker') {
-      g.strokeStyle = this.color;
-      g.globalAlpha = 0.4;
-      g.lineCap = 'square';
-      g.lineWidth = avgW;
-      path(); g.stroke();
-    } else {
-      // 수채화: 넓고 옅게 + 안쪽을 조금 더 진하게
-      g.strokeStyle = this.color;
-      g.globalAlpha = 0.16;
-      g.lineWidth = avgW;
-      path(); g.stroke();
-      g.globalAlpha = 0.14;
-      g.lineWidth = avgW * 0.6;
-      path(); g.stroke();
-    }
+    g.globalAlpha = this.bufAlpha();
+    g.drawImage(this.strokeBuf, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
     g.restore();
-    void final;
+    bg.clearRect(r.x, r.y, r.w, r.h);
   }
 
   /** 화면에 보이는 색을 집는다 */
@@ -805,17 +839,59 @@ export class Editor {
     return { x, y, w: x2 - x, h: y2 - y };
   }
 
+  /* ---- 멈추면 모양 만들기 ---- */
+  private holdCheck(e: PointerEvent, start: boolean) {
+    const s = this.stroke;
+    if (!s || s.erase || !this.autoShape) return;
+    if (!start && Math.hypot(e.clientX - s.holdX, e.clientY - s.holdY) < 5) return;
+    s.holdX = e.clientX;
+    s.holdY = e.clientY;
+    clearTimeout(s.holdTimer);
+    s.holdTimer = window.setTimeout(() => this.tryShape(s), 600);
+  }
+
+  private tryShape(s: NonNullable<Editor['stroke']>) {
+    if (this.stroke !== s || s.shaped) return;
+    const sh = recognize(s.pts);
+    if (!sh) return;
+    const ws = s.pts.map((q) => q.w).sort((a, b) => a - b);
+    const w = ws[Math.floor(ws.length / 2)];
+    const p = s.pts.reduce((t, q) => t + q.p, 0) / s.pts.length;
+    const ol = outline(sh, Math.max(2, w * 0.3));
+    let d = 0;
+    const pts = ol.map((q, i) => { if (i) d += Math.hypot(q.x - ol[i - 1].x, q.y - ol[i - 1].y); return { x: q.x, y: q.y, w, p, d }; });
+    const r = w / 2 + (s.kind === 'brush' ? w * 0.4 : s.kind === 'water' ? w * 0.8 : 0) + 3;
+    for (const q of pts) {
+      s.minX = Math.min(s.minX, q.x - r); s.minY = Math.min(s.minY, q.y - r);
+      s.maxX = Math.max(s.maxX, q.x + r); s.maxY = Math.max(s.maxY, q.y + r);
+    }
+    if (this.isBuf(s)) {
+      const b = this.bbox();
+      this.strokeBuf.getContext('2d')!.clearRect(b.x, b.y, b.w, b.h);
+      s.pts = [];
+      for (const q of pts) { s.pts.push(q); this.bufPoint(); }
+    } else {
+      s.pts = pts;
+      this.redrawSeg();
+    }
+    s.shaped = true;
+    this.render();
+    this.ev.shape?.(sh.name);
+  }
+
   private endStroke() {
     const s = this.stroke!;
+    clearTimeout(s.holdTimer);
     // 마지막 조각을 끝점까지 잇는다
     // 보정 때문에 늦게 따라오던 점을 펜 끝까지 마저 잇는다
-    if (this.smoothK() && s.pts.length && Math.hypot(s.rawX - s.sx, s.rawY - s.sy) > 1) {
+    if (!s.shaped && this.smoothK() && s.pts.length && Math.hypot(s.rawX - s.sx, s.rawY - s.sy) > 1) {
       const last = s.pts[s.pts.length - 1];
       for (let i = 0; i < 4; i++) this.addPointAt(s.rawX, s.rawY, last.p);
     }
     const n = s.pts.length;
     const seg = s.erase || BRUSHES[s.kind].mode === 'seg';
     if (!seg) this.redrawPath(true);
+    else if (s.shaped) { /* 이미 다 그렸다 */ }
     else if (!s.erase && this.taperOut > 0 && n >= 2) {
       // 끝을 가늘게: 굵기를 고친 뒤 획 전체를 다시 그린다
       const total = s.pts[n - 1].d, len = this.taperLen(this.taperOut);
@@ -838,6 +914,7 @@ export class Editor {
   private cancelStroke() {
     const s = this.stroke;
     if (!s) return;
+    clearTimeout(s.holdTimer);
     const r = this.bbox();
     if (r.w > 0 && r.h > 0) {
       const g = s.layer.canvas!.getContext('2d')!;

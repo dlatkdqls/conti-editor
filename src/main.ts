@@ -25,6 +25,7 @@ const editor = new Editor($('view') as HTMLCanvasElement, $('cmpCanvas') as HTML
   zoom: (pct) => { $('zoomInfo').textContent = editor.cut ? `${pct}%` : ''; },
   pen: () => { updatePenInfo(); toast('S펜을 찾았습니다. 이제 손가락은 화면 이동·확대만 합니다.'); },
   pick: (hex) => { setColor(hex); setTool(lastTool); toast(`색을 집었습니다: ${hex}`); },
+  shape: (name) => toast(`✨ ${name}(으)로 바꿨습니다 (펜을 떼면 확정 · 되돌리기로 취소)`, 1800),
 });
 let lastTool: Tool = 'pen';
 
@@ -601,7 +602,11 @@ for (const [id, key] of penOpts) {
     renderPenOpt();
   });
 }
-$('btnPenOpt').addEventListener('click', () => { renderPenOpt(); dlgPenOpt.showModal(); });
+$('btnPenOpt').addEventListener('click', () => { renderPenOpt(); $<HTMLInputElement>('optShape').checked = editor.autoShape; dlgPenOpt.showModal(); });
+$<HTMLInputElement>('optShape').addEventListener('change', (e) => {
+  editor.autoShape = (e.target as HTMLInputElement).checked;
+  localStorage.setItem('autoShape', editor.autoShape ? '1' : '0');
+});
 $('optClose').addEventListener('click', () => dlgPenOpt.close());
 $('optReset').addEventListener('click', () => {
   for (const [, key] of penOpts) { editor[key] = 0; localStorage.setItem(key, '0'); }
