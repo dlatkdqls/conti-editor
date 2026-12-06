@@ -131,6 +131,9 @@ input[type="range"] { accent-color: var(--accent); }
 .tlclip.snd { background: #1f5133; border: 1px solid #43a047; }
 .tlclip.fx { background: #4a2d5e; border: 1px solid #b388ff; cursor: grab; touch-action: none; }
 .tlclip.fx.sel { box-shadow: 0 0 0 2px #fff; }
+.tlclip.fx.fromcut { background: #1f5133; border-color: #43a047; }
+.tlclip.flash { animation: clipFlash .4s ease-in-out 4 alternate; }
+@keyframes clipFlash { from { box-shadow: 0 0 0 2px #ffd60a; } to { box-shadow: 0 0 0 5px #ffd60a, 0 0 14px #ffd60a; } }
 .tlclip .hl, .tlclip .hr { position: absolute; top: 0; bottom: 0; width: 9px; cursor: ew-resize; background: #ffffff22; z-index: 2; }
 .tlclip .hl { left: 0; } .tlclip .hr { right: 0; }
 .tlclip .x { position: absolute; right: 10px; top: 1px; z-index: 3; font-size: 11px; padding: 0 4px; border-radius: 3px; background: #000a; color: #fff; border: none; cursor: pointer; display: none; }

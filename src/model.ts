@@ -284,7 +284,7 @@ export interface VideoClip {
 }
 
 /** 사운드 클립: start초에 시작, 파일의 offset초부터 len초만큼 */
-export interface AudioClip { id: string; blob: Blob; name: string; start: number; track: number; offset: number; len: number; vol: number }
+export interface AudioClip { id: string; blob: Blob; name: string; start: number; track: number; offset: number; len: number; vol: number; /** 컷 사운드에서 떼어 낸 것 (초록으로 보인다) */ fromCut?: boolean }
 
 export const uid = (): string =>
   Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

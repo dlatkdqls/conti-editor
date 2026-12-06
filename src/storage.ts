@@ -81,7 +81,7 @@ export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     json: {
       format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, fps: p.fps, currentCutId: p.currentCutId,
       bgm: ref('project.bgm', p.bgm), bgmName: p.bgmName, bgmVol: p.bgmVol, mute: p.mute, atracks: p.atracks,
-      clips: (p.clips || []).map((k) => ({ id: k.id, blob: ref('clip.' + k.id, k.blob), name: k.name, start: k.start, track: k.track, offset: k.offset, len: k.len, vol: k.vol })),
+      clips: (p.clips || []).map((k) => ({ id: k.id, blob: ref('clip.' + k.id, k.blob), name: k.name, start: k.start, track: k.track, offset: k.offset, len: k.len, vol: k.vol, ...(k.fromCut ? { fromCut: true } : {}) })),
       vtracks: p.vtracks, tnames: p.tnames || {}, duration: p.duration || 0, inPoint: p.inPoint || 0,
       chars: (p.chars || []).map((x) => ({ id: x.id, name: x.name, blob: ref('char.' + x.id, x.blob) })),
       vclips: (p.vclips || []).map((k) => ({ ...k, blob: ref(tkKey.get(k.blob) || 'vclip.' + k.id, k.blob) })),

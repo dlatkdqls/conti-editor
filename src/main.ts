@@ -1861,7 +1861,7 @@ async function detachCutSound(c: Cut, raw: number) {
   const b = psnap();
   clipDur.set(blob, full || len);
   const start = Math.max(0, round3(snapStart(raw, len, new Set())));
-  const nk: AudioClip = { id: uid(), blob, name: `${name} (${c.tag || c.no})`, start, track: freeTrack('a', start, start + len), offset: 0, len, vol: 1 };
+  const nk: AudioClip = { id: uid(), blob, name: `${name} (${c.tag || c.no})`, start, track: freeTrack('a', start, start + len), offset: 0, len, vol: 1, fromCut: true };
   project.clips = [...(project.clips || []), nk];
   c.sound = null;
   c.soundName = '';
@@ -1872,7 +1872,15 @@ async function detachCutSound(c: Cut, raw: number) {
   fillCutInfo();
   renderCuts();
   scheduleSave();
-  toast('🔊 컷 사운드를 컷에서 떼어 사운드 트랙의 클립으로 옮겼습니다. 이제 자유롭게 옮기고 자를 수 있어요. (되돌리기: Ctrl+Z)', 4500);
+  // 옮겨 간 자리를 보여 주고 잠깐 반짝인다 (사라진 것처럼 보이지 않게)
+  requestAnimationFrame(() => {
+    const el = document.querySelector<HTMLElement>(`#timeline .tlclip[data-id="${nk.id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1600);
+  });
+  toast('🔊 컷 사운드를 떼어 사운드 트랙으로 옮겼습니다 (반짝이는 초록 클립 · 되돌리기 Ctrl+Z)', 2500);
 }
 /** 타임라인의 🎥 시작·끝 표시를 끌어 카메라 타이밍 바꾸기 */
 function setupCamKeyDrag(m: HTMLElement, c: Cut, key: 'ta' | 'tb') {
@@ -2276,7 +2284,7 @@ function renderClipTracks() {
       const row = rows[k.track];
       if (!row) continue;
       const d = document.createElement('div');
-      d.className = 'tlclip ' + (kind === 'a' ? 'fx' : 'vid') + (msel.has('k:' + k.id) || (!msel.size && k.id === selClip) ? ' sel' : '');
+      d.className = 'tlclip ' + (kind === 'a' ? 'fx' : 'vid') + (kind === 'a' && (k as AudioClip).fromCut ? ' fromcut' : '') + (msel.has('k:' + k.id) || (!msel.size && k.id === selClip) ? ' sel' : '');
       d.dataset.id = k.id;
       d.style.left = k.start * tlPx + 'px';
       d.style.width = Math.max(6, k.len * tlPx) + 'px';
@@ -2284,7 +2292,7 @@ function renderClipTracks() {
       if (kind === 'a') {
         const cv = document.createElement('canvas');
         d.appendChild(cv);
-        drawWave(cv, k.blob, tlPx, '#d6b8ff').then((dur) => { clipDur.set(k.blob, dur); }).catch(() => {});
+        drawWave(cv, k.blob, tlPx, (k as AudioClip).fromCut ? '#7be08b' : '#d6b8ff').then((dur) => { clipDur.set(k.blob, dur); }).catch(() => {});
         cv.style.left = -k.offset * tlPx + 'px';
       } else {
         videoThumb(k.blob).then((url) => { if (url) d.style.backgroundImage = `url(${url})`; });
