@@ -1214,7 +1214,31 @@ function setTool(t: Tool) {
   updateSizeDot();
   renderCamBox();
 }
-document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool as Tool)));
+document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.addEventListener('click', (e) => {
+  if (b.dataset.held) { delete b.dataset.held; e.preventDefault(); return; } // 길게 눌러 전체 지운 뒤의 클릭은 무시
+  setTool(b.dataset.tool as Tool);
+}));
+/* 지우개 버튼을 길게(0.8초) 누르면 이 컷 그림 전체 지우기 */
+{
+  const eb = document.querySelector<HTMLElement>('[data-tool="eraser"]')!;
+  let t = 0, sx = 0, sy = 0;
+  const stop = () => { clearTimeout(t); t = 0; eb.classList.remove('holding'); };
+  eb.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    sx = e.clientX; sy = e.clientY;
+    eb.classList.add('holding');
+    t = window.setTimeout(() => {
+      stop();
+      eb.dataset.held = '1';
+      setTimeout(() => delete eb.dataset.held, 600);
+      const n = editor.clearAllDrawing();
+      toast(n ? '🧽 이 컷 그림을 전부 지웠습니다 (이미지·글자는 그대로 · 되돌리기로 복구)' : '🧽 지울 그림이 없습니다', 3500);
+      navigator.vibrate?.(30);
+    }, 800);
+  });
+  eb.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 12) stop(); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) eb.addEventListener(ev, stop);
+}
 sizeIn.addEventListener('input', () => {
   const v = +sizeIn.value;
   if (editor.tool === 'pen' || editor.tool === 'eraser') editor.sizes[editor.tool] = v;

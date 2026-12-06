@@ -20,7 +20,8 @@ type Action =
   | { t: 'text'; layer: TextLayer; before: TextItem[]; after: TextItem[] }
   | { t: 'img'; layer: ImageLayer; before: Geo; after: Geo }
   | { t: 'layers'; before: Layer[]; after: Layer[] }
-  | { t: 'keys'; layer: ImageLayer; before: ObjKey[]; after: ObjKey[]; gb: Geo & { op: number }; ga: Geo & { op: number } };
+  | { t: 'keys'; layer: ImageLayer; before: ObjKey[]; after: ObjKey[]; gb: Geo & { op: number }; ga: Geo & { op: number } }
+  | { t: 'multi'; list: Action[] };
 
 type Geo = { x: number; y: number; w: number; h: number; rot: number };
 const geo = (l: ImageLayer): Geo => ({ x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot });
@@ -350,6 +351,12 @@ export class Editor {
     const a = (isUndo ? h.undo : h.redo).pop();
     if (!a) return;
     (isUndo ? h.redo : h.undo).push(a);
+    this.apply(a, isUndo);
+    this.ev.history();
+    this.contentChanged();
+  }
+  private apply(a: Action, isUndo: boolean) {
+    if (a.t === 'multi') { for (const x of isUndo ? a.list.slice().reverse() : a.list) this.apply(x, isUndo); return; }
     if (a.t === 'raster') {
       if (a.layer.canvas) {
         a.layer.canvas.getContext('2d')!.putImageData(isUndo ? a.before : a.after, a.x, a.y);
@@ -372,8 +379,27 @@ export class Editor {
       if (this.selImg && !c.layers.includes(this.selImg)) this.selImg = null;
       this.ev.change('layers');
     }
-    this.ev.history();
+  }
+
+  /** 이 컷의 그림(그리기 레이어)을 모두 지운다 — 이미지·글자는 그대로, 되돌리기 한 번에 돌아온다. 지운 레이어 수 */
+  clearAllDrawing(): number {
+    const c = this.cut;
+    if (!c) return 0;
+    if (this.float) this.lassoCommit();
+    const list: Action[] = [];
+    for (const l of c.layers) {
+      if (l.kind !== 'draw' || !l.canvas) continue;
+      const g = l.canvas.getContext('2d')!;
+      const before = g.getImageData(0, 0, c.w, c.h);
+      if (!before.data.some((v, i) => (i & 3) === 3 && v)) continue; // 이미 빈 레이어
+      g.clearRect(0, 0, c.w, c.h);
+      list.push({ t: 'raster', layer: l, x: 0, y: 0, before, after: g.getImageData(0, 0, c.w, c.h) });
+      l.rev++;
+    }
+    if (!list.length) return 0;
+    this.push({ t: 'multi', list });
     this.contentChanged();
+    return list.length;
   }
 
   private contentChanged() {
