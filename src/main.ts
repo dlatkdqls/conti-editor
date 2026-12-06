@@ -1730,11 +1730,10 @@ function layoutTimeline() {
   const inner = $('tlInner');
   const clipEnd = Math.max(0, ...[...(project.clips || []), ...(project.vclips || [])].map((k) => k.start + k.len));
   const end = tlEnd();
-  const width = Math.max(x, (bgmLen || 0) * tlPx, clipEnd * tlPx, end * tlPx);
+  // 전체 길이 뒤에도 조금 여유를 두어 바깥(흐린 곳)이 보이게
+  const width = Math.max(x, (bgmLen || 0) * tlPx, clipEnd * tlPx, end * tlPx + Math.max(120, $('tlScroll').clientWidth * 0.25));
   inner.style.width = width + 'px';
-  const em = $('tlEndMk');
-  em.style.left = end * tlPx + 'px';
-  em.hidden = width - end * tlPx < 2;
+  $('tlEndMk').style.left = end * tlPx + 'px';
   showDur();
   renderRuler(width / tlPx);
   renderAudioTracks(start);
@@ -1851,7 +1850,7 @@ function setupCamKeyDrag(m: HTMLElement, c: Cut, key: 'ta' | 'tb') {
 function tlPanStart(e: PointerEvent) {
   const sc = $('tlScroll'), body = document.querySelector<HTMLElement>('.tlbody')!;
   const x = e.clientX, y = e.clientY, l = sc.scrollLeft, t = body.scrollTop;
-  return (ev: PointerEvent) => { sc.scrollLeft = l - (ev.clientX - x); body.scrollTop = t - (ev.clientY - y); };
+  return (ev: PointerEvent) => { if (tlPinching) return; sc.scrollLeft = l - (ev.clientX - x); body.scrollTop = t - (ev.clientY - y); };
 }
 /** 손가락: 꾹 누르면(0.35초) 끌기, 그냥 밀면 화면 밀기. 펜·마우스는 바로 끌기 */
 const LONG_MS = 350;
@@ -2001,7 +2000,47 @@ function setTimeline(on: boolean) {
 $('btnTimeline').addEventListener('click', () => setTimeline(tl.hidden));
 const tlZoom = $<HTMLInputElement>('tlZoom');
 tlZoom.value = String(tlPx);
-tlZoom.addEventListener('input', () => { tlPx = +tlZoom.value; localStorage.setItem('tlZoom', String(tlPx)); layoutTimeline(); });
+/** 좌우 확대·축소. ax = 기준이 되는 화면 x(그 자리의 시간이 그대로 남는다), 없으면 재생 막대 */
+function setTlZoom(px: number, ax?: number) {
+  const sc = $('tlScroll');
+  px = Math.max(+tlZoom.min, Math.min(+tlZoom.max, px));
+  if (Math.abs(px - tlPx) < 1e-3) return;
+  const r = sc.getBoundingClientRect();
+  const innerL = $('tlInner').getBoundingClientRect().left;
+  const vx = ax !== undefined ? ax - r.left : Math.max(0, Math.min(sc.clientWidth, tlp.t * tlPx + innerL - r.left));
+  const t = (r.left + vx - innerL) / tlPx;
+  tlPx = px;
+  tlZoom.value = String(Math.round(px));
+  localStorage.setItem('tlZoom', String(Math.round(px)));
+  layoutTimeline();
+  sc.scrollLeft = Math.max(0, t * tlPx - vx);
+}
+tlZoom.addEventListener('input', () => setTlZoom(+tlZoom.value));
+$('tlZoomOut').addEventListener('click', () => setTlZoom(tlPx / 1.4));
+$('tlZoomIn').addEventListener('click', () => setTlZoom(tlPx * 1.4));
+$('tlZoomFit').addEventListener('click', () => { const sc = $('tlScroll'); setTlZoom((sc.clientWidth - 40) / Math.max(1, tlEnd())); sc.scrollLeft = 0; });
+// Ctrl(또는 Alt)+휠 = 확대·축소 (마우스 자리 기준)
+$('tlScroll').addEventListener('wheel', (e) => {
+  if (!(e.ctrlKey || e.altKey || e.metaKey)) return;
+  e.preventDefault();
+  setTlZoom(tlPx * Math.pow(1.0015, -e.deltaY), e.clientX);
+}, { passive: false });
+// 두 손가락 벌리기·오므리기 = 확대·축소
+let tlPinching = false;
+{
+  const sc = $('tlScroll');
+  let d0 = 0, px0 = 0;
+  const dist = (t: TouchList) => Math.abs(t[0].clientX - t[1].clientX);
+  sc.addEventListener('touchstart', (e) => { if (e.touches.length === 2) { tlPinching = true; d0 = Math.max(20, dist(e.touches)); px0 = tlPx; } }, { passive: true });
+  sc.addEventListener('touchmove', (e) => {
+    if (!tlPinching || e.touches.length !== 2) return;
+    e.preventDefault();
+    setTlZoom(px0 * Math.max(20, dist(e.touches)) / d0, (e.touches[0].clientX + e.touches[1].clientX) / 2);
+  }, { passive: false });
+  const end = (e: TouchEvent) => { if (e.touches.length < 2) tlPinching = false; };
+  sc.addEventListener('touchend', end);
+  sc.addEventListener('touchcancel', end);
+}
 for (const [id, k] of [['muteSnd', 'snd'], ['muteBgm', 'bgm']] as const) {
   $(id).addEventListener('click', () => {
     project.mute = { ...(project.mute || { snd: false, bgm: false }), [k]: !project.mute?.[k] };
@@ -2518,14 +2557,14 @@ $('tlAddTrack').addEventListener('click', () => { const b = psnap(); project.atr
 $('tlAddVTrack').addEventListener('click', () => { const b = psnap(); project.vtracks = (project.vtracks || 1) + 1; precord(b, '영상 트랙 추가'); audioKey = ''; layoutTimeline(); scheduleSave(); });
 
 /* ---- 타임라인 재생 막대 · 미리보기 ---- */
-const tlp = { t: 0, playing: false, raf: 0, last: 0, shown: false, drawing: false, cache: new ImgCache('base', 1600, 8), audio: new AudioSync(), pool: new VideoPool() };
+const tlp = { dir: 1 as 1 | -1, t: 0, playing: false, raf: 0, last: 0, shown: false, drawing: false, cache: new ImgCache('base', 1600, 8), audio: new AudioSync(), pool: new VideoPool() };
 const tlCv = $<HTMLCanvasElement>('tlPreview');
 /** 그림(컷)이 끝나는 곳 */
 const cutsEnd = () => layoutCuts(project.cuts).total;
-/** 타임라인 전체 길이: 정해 둔 길이, 없으면 그림·영상·사운드 중 가장 늦게 끝나는 곳 (그림보다 짧게는 안 됨) */
+/** 타임라인 전체 길이(재생·내보내기 구간): 정해 둔 길이, 없으면 그림·영상·사운드 중 가장 늦게 끝나는 곳 */
 function tlEnd(): number {
   const ce = cutsEnd();
-  if ((project.duration || 0) > 0) return Math.max(ce, project.duration!);
+  if ((project.duration || 0) > 0) return project.duration!;
   const clipEnd = Math.max(0, ...[...(project.clips || []), ...(project.vclips || [])].map((k) => k.start + k.len));
   return Math.max(ce, clipEnd);
 }
@@ -2592,8 +2631,8 @@ $<HTMLInputElement>('tlDur').addEventListener('change', (e) => {
   const v = parseDur(inp.value, fpsOf());
   if (v === null) { toast('전체 길이는 초(30), 시간(0:30+12), 프레임(732f) 중 하나로 적어 주세요', 3000); showDur(); return; }
   const ce = cutsEnd();
-  if (v > 0 && v < ce - 1e-6) toast(`그림이 ${fmtTime(ce, fpsOf())}까지 있어서 그보다 짧게는 안 됩니다`, 3000);
-  project.duration = v > 0 ? Math.max(ce, Math.round(v * fpsOf()) / fpsOf()) : 0;
+  project.duration = v > 0 ? Math.max(1, Math.round(v * fpsOf())) / fpsOf() : 0;
+  if (v > 0 && project.duration < ce - 1e-6) toast(`그림(${fmtTime(ce, fpsOf())})보다 짧습니다 — 재생·영상 내보내기는 ${fmtTime(project.duration, fpsOf())}에서 끊깁니다`, 3500);
   inp.blur();
   layoutTimeline();
   if (tlp.t > tlEnd()) tlSeek(tlEnd());
@@ -2621,8 +2660,18 @@ function tlSeek(t: number) {
 }
 function tlLoop(now: number) {
   if (!tlp.playing) return;
-  tlp.t += (now - tlp.last) / 1000;
+  tlp.t += tlp.dir * (now - tlp.last) / 1000;
   tlp.last = now;
+  if (tlp.dir < 0) {
+    // 거꾸로: 그림만 (소리는 거꾸로 낼 수 없어 끈다)
+    if (tlp.t <= 0) {
+      if (tlLoopOn) { tlp.t = tlEnd() - 1 / fpsOf(); tlSeek(tlp.t); tlp.raf = requestAnimationFrame(tlLoop); return; }
+      tlp.t = 0; tlPause(); tlSeek(0); return;
+    }
+    tlSeek(tlp.t);
+    tlp.raf = requestAnimationFrame(tlLoop);
+    return;
+  }
   const { starts } = layoutCuts(project.cuts);
   const total = tlEnd();
   if (tlp.t >= total) {
@@ -2639,16 +2688,22 @@ function tlLoop(now: number) {
   tlp.audio.sync(project, project.cuts, starts, tlp.t, true, false);
   tlp.raf = requestAnimationFrame(tlLoop);
 }
-function tlPlay() {
+function tlPlay(dir: 1 | -1 = 1) {
   if (!project.cuts.length) return;
   editor.commitTextEdit();
   stopPreview();
   const { starts } = layoutCuts(project.cuts);
-  if (tlp.t >= tlEnd() - 0.02) tlp.t = 0;
+  if (dir > 0 && tlp.t >= tlEnd() - 0.02) tlp.t = 0;
+  if (dir < 0 && tlp.t <= 0.02) tlp.t = tlEnd() - 1 / fpsOf();
+  tlp.dir = dir;
   tlp.playing = true;
   tlp.last = performance.now();
-  $('tlPlay').textContent = '⏸';
-  tlp.audio.sync(project, project.cuts, starts, tlp.t, true, true);
+  $('tlPlay').textContent = dir > 0 ? '⏸' : '▶';
+  $('tlRev').textContent = dir < 0 ? '⏸' : '◀';
+  $('tlPlay').classList.toggle('on', dir > 0);
+  $('tlRev').classList.toggle('on', dir < 0);
+  if (dir > 0) tlp.audio.sync(project, project.cuts, starts, tlp.t, true, true);
+  else tlp.audio.stop();
   cancelAnimationFrame(tlp.raf);
   tlp.raf = requestAnimationFrame(tlLoop);
 }
@@ -2658,6 +2713,9 @@ function tlPause() {
   tlp.audio.stop();
   tlp.pool.stop();
   $('tlPlay').textContent = '▶';
+  $('tlRev').textContent = '◀';
+  $('tlPlay').classList.remove('on');
+  $('tlRev').classList.remove('on');
 }
 /** 미리보기를 닫는다. goEdit면 재생 막대가 있는 컷을 연다 */
 function tlExit(goEdit: boolean) {
@@ -2673,8 +2731,14 @@ function tlExit(goEdit: boolean) {
   }
   document.querySelectorAll<HTMLElement>('#tlTrack .tlb').forEach((e) => e.classList.toggle('on', e.dataset.id === project.currentCutId));
 }
+$('tlRev').addEventListener('click', () => {
+  if (tlp.playing) { const was = tlp.dir; tlPause(); if (was < 0) return; }
+  tlSeek(tlp.t);
+  tlPlay(-1);
+});
+$('tlEndBtn').addEventListener('click', () => { if (tlp.playing) tlPause(); tlSeek(tlEnd()); });
 $('tlPlay').addEventListener('click', () => {
-  if (tlp.playing) { tlPause(); return; }
+  if (tlp.playing) { const was = tlp.dir; tlPause(); if (was > 0) return; }
   // 재생 막대를 아직 안 옮겼으면 지금 컷부터
   if (!tlp.shown) {
     const { starts } = layoutCuts(project.cuts);
@@ -2684,7 +2748,7 @@ $('tlPlay').addEventListener('click', () => {
   tlSeek(tlp.t);
   tlPlay();
 });
-$('tlStart').addEventListener('click', () => { tlSeek(0); if (tlp.playing) tlp.audio.sync(project, project.cuts, layoutCuts(project.cuts).starts, 0, true, true); });
+$('tlStart').addEventListener('click', () => { tlSeek(0); if (tlp.playing && tlp.dir > 0) tlp.audio.sync(project, project.cuts, layoutCuts(project.cuts).starts, 0, true, true); });
 $('tlEdit').addEventListener('click', () => tlExit(true));
 $('tlPreview').addEventListener('click', () => { if (tlp.playing) tlPause(); else tlPlay(); });
 function scrubSnd() {
@@ -3433,7 +3497,7 @@ function renderVidOpts() {
   $('vidCustom').hidden = $<HTMLSelectElement>('vidSize').value !== 'custom';
   if (!mp4) return;
   const cuts = scopeCuts();
-  const sec = cuts.reduce((t, c) => t + durOf(c), 0);
+  const sec = cuts.length === project.cuts.length ? tlEnd() : cuts.reduce((t, c) => t + durOf(c), 0); // 모든 컷이면 전체 길이 구간
   const snd = cuts.filter((c) => c.sound).length;
   const mode = $<HTMLSelectElement>('vidMode').value;
   const [vw, vh] = vidSize();
@@ -3474,6 +3538,8 @@ async function buildExport(): Promise<File[] | null> {
         ...(project.vclips || []).filter((k) => k.audio && !project.mute?.vtr?.[k.track]).map((k) => ({ id: k.id, blob: k.blob, name: k.name, start: k.start, track: -1, offset: k.offset, len: k.len, vol: k.vol })),
       ] : [],
       vclips: cuts.length === project.cuts.length ? (project.vclips || []).filter((k) => !project.mute?.vtr?.[k.track]) : [],
+      // 모든 컷을 내보낼 때는 타임라인 '전체 길이'까지 (그림 뒤 사운드·영상 포함)
+      endSec: cuts.length === project.cuts.length ? tlEnd() : undefined,
     };
     const name = baseName(project);
     if (mode === 'old') {
@@ -3652,6 +3718,7 @@ window.addEventListener('keydown', (e) => {
   else if ((k === 'delete' || k === 'backspace') && selClip && !tl.hidden && !editor.selText) deleteClip(selClip);
   else if (k === 'delete' || k === 'backspace') editor.deleteSelectedText();
   else if (k === '[' || k === ']') { sizeIn.value = String(+sizeIn.value + (k === ']' ? 2 : -2)); sizeIn.dispatchEvent(new Event('input')); }
+  else if ((k === 'home' || k === 'end') && !tl.hidden) { e.preventDefault(); $(k === 'home' ? 'tlStart' : 'tlEndBtn').click(); }
   else if ((k === 'arrowleft' || k === 'arrowright') && !tl.hidden) { e.preventDefault(); stepHead(k === 'arrowleft' ? -1 : 1, e.shiftKey); }
   else if (k === 'arrowdown' || k === 'arrowup' || k === 'pagedown' || k === 'pageup') {
     e.preventDefault();

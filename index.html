@@ -294,8 +294,10 @@
   <div id="timeline" hidden>
     <div class="splitH" id="splitT" title="끌어서 타임라인 높이 바꾸기 (두 번 누르면 처음대로)"></div>
     <div class="tlhead">
-      <button id="tlPlay" class="accent" title="재생 막대 위치부터 재생 / 멈춤">▶</button>
-      <button id="tlStart" class="mini" title="처음으로">⏮</button>
+      <button id="tlStart" class="mini" title="처음으로 (Home)">⏮</button>
+      <button id="tlRev" class="mini" title="거꾸로 재생 / 멈춤 (그림만, 소리 없음)">◀</button>
+      <button id="tlPlay" class="accent" title="재생 막대 위치부터 재생 / 멈춤 (Space)">▶</button>
+      <button id="tlEndBtn" class="mini" title="전체 길이 끝으로 (End)">⏭</button>
       <button id="tlLoopBtn" class="mini" title="반복 재생 (끝나면 처음부터)">🔁</button>
       <label class="small row" title="재생 막대를 끌 때 소리 들려주기"><input id="tlScrubSnd" type="checkbox" checked /> 끌 때 소리</label>
       <button id="tlCutBtn" class="mini" title="재생 막대 자리에서 자르기 (X) — 고른 것이 있으면 그것만, 없으면 그 자리의 그림·영상·사운드 모두">✂ 자르기</button>
@@ -319,7 +321,12 @@
         <button id="vcDetach" class="mini" title="영상에 딸린 소리를 사운드 트랙의 따로 된 클립으로 떼어 냅니다 (영상 소리는 꺼짐)">🔊 소리 분리</button>
       </span>
       <span class="grow"></span>
-      <label class="small row">확대 <input id="tlZoom" type="range" min="10" max="240" value="40" /></label>
+      <span class="row small" title="타임라인 좌우 확대·축소 (PC: Ctrl+휠 · 탭: 두 손가락 벌리기)">
+        <button id="tlZoomOut" class="mini" title="축소">−</button>
+        <input id="tlZoom" type="range" min="2" max="600" value="40" />
+        <button id="tlZoomIn" class="mini" title="확대">+</button>
+        <button id="tlZoomFit" class="mini" title="전체 길이가 한 화면에 들어오게">↔ 맞춤</button>
+      </span>
     </div>
     <div class="tlbody">
       <div class="tllabels">

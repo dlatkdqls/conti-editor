@@ -18,6 +18,8 @@ export interface VideoOpts {
   vclips?: VideoClip[]; // 겹치는 동영상 (끈 트랙은 빼고 넘긴다)
   /** 검토용: 그림 아래 검은 띠에 샷 번호·프레임 코드·자막 (그림 위에는 아무것도 안 쓴다) */
   band?: boolean;
+  /** 영상 전체 길이(초, 타임라인 '전체 길이'). 그림보다 길면 뒤는 검정 화면 + 영상·사운드 클립, 짧으면 거기서 끊는다 */
+  endSec?: number;
 }
 
 /** 검토용 띠 높이 (짝수) */
@@ -239,7 +241,9 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
   const cache = new ImgCache(o.bg, Math.round(Math.max(o.w, o.h) * 1.2), 4);
   let hold: VideoFrame | null = null, holdCut = -1;
   const pool = new VideoPool();
-  const totalFrames = cuts.reduce((t, c) => t + Math.max(1, Math.round(durOf(c) * o.fps)), 0);
+  const picFrames = cuts.reduce((t, c) => t + Math.max(1, Math.round(durOf(c) * o.fps)), 0);
+  // 전체 길이를 정했으면 딱 그만큼 (그림보다 짧으면 그림도 거기서 끊고, 길면 뒤를 채운다)
+  const totalFrames = o.endSec && o.endSec > 0 ? Math.max(1, Math.round(o.endSec * o.fps)) : picFrames;
   let fi = 0;
   let aPos = 0; // 소리 위치(샘플)
   const usPerFrame = 1e6 / o.fps;
@@ -272,12 +276,14 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
 
   for (let ci = 0; ci < cuts.length; ci++) {
     const c = cuts[ci];
-    const n = Math.max(1, Math.round(durOf(c) * o.fps));
+    const nFull = Math.max(1, Math.round(durOf(c) * o.fps));
+    const n = Math.min(nFull, totalFrames - fi);
+    if (n <= 0) break;
     progress(`영상 만드는 중… 컷 ${ci + 1}/${cuts.length} · ${Math.round((fi / totalFrames) * 100)}%`);
     for (let k = 0; k < n; k++) {
       if (err) throw err;
       await wait();
-      const tt = (k / n) * durOf(c);
+      const tt = (k / nFull) * durOf(c);
       const ts = Math.round((fi + k) * usPerFrame);
       const key = k === 0 || (fi + k) % (o.fps * 2) === 0;
       // 카메라·전환·키가 없는 구간은 앞 프레임을 그대로 다시 쓴다
@@ -289,7 +295,7 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
           if (still) { const pg = pic!.getContext('2d')!; pg.clearRect(0, 0, o.w, o.h); pg.drawImage(cv, 0, 0, o.w, o.h, 0, 0, o.w, o.h); picCut = ci; }
         }
         const gf = ft.start[ci] + k;
-        drawBand(g, o, bh, c, gf, gf - ft.shotStart[ci], ft.shotLen[ci], k, n, ft.shotPanels[ci]);
+        drawBand(g, o, bh, c, gf, gf - ft.shotStart[ci], ft.shotLen[ci], k, nFull, ft.shotPanels[ci]);
         const f = new VideoFrame(cv, { timestamp: ts });
         venc.encode(f, { keyFrame: key });
         f.close();
@@ -334,6 +340,39 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
       aPos = end;
     }
     fi += n;
+  }
+  // 그림 뒤 꼬리: 전체 길이까지 검정 화면 + 영상 클립, 소리는 음악·사운드 클립만
+  if (totalFrames > fi) {
+    const picEnd = starts.length ? starts[starts.length - 1] + durOf(cuts[cuts.length - 1]) : 0;
+    const tail = totalFrames - fi;
+    for (let k = 0; k < tail; k++) {
+      if (err) throw err;
+      await wait();
+      if (k % o.fps === 0) progress(`영상 만드는 중… 그림 뒤 ${Math.round(((fi + k) / totalFrames) * 100)}%`);
+      const t = picEnd + (k + 0.5) / o.fps;
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, cv.width, cv.height);
+      if (o.vclips?.length) await paintAt(g, o.w, o.h, cuts, starts, t, cache, { vclips: o.vclips, pool, mode: 'exact', sound: false });
+      const f = new VideoFrame(cv, { timestamp: Math.round((fi + k) * usPerFrame) });
+      venc.encode(f, { keyFrame: k === 0 || (fi + k) % (o.fps * 2) === 0 });
+      f.close();
+    }
+    if (aenc) {
+      const end = Math.round((totalFrames / o.fps) * SR);
+      const CH = 4096;
+      for (let s = aPos; s < end; s += CH) {
+        if (err) throw err;
+        await wait();
+        const m = Math.min(CH, end - s);
+        const data = new Float32Array(m * 2);
+        if (bgmL && bgmR) for (let q = 0; q < m && s + q < bgmL.length; q++) { data[q] = bgmL[s + q]; data[m + q] = bgmR[s + q]; }
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: SR, numberOfFrames: m, numberOfChannels: 2, timestamp: Math.round((s / SR) * 1e6), data });
+        aenc.encode(ad);
+        ad.close();
+      }
+      aPos = end;
+    }
+    fi = totalFrames;
   }
   hold?.close();
   pool.dispose();
