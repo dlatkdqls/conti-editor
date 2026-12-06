@@ -66,19 +66,23 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     thumb: ref(c.id + '.thumb', c.thumb),
     baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
     memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified, persp: c.persp || null,
-    cam: c.cam || null, status: c.status || '',
+    cam: c.cam || null, tin: c.tin || null, tout: c.tout || null, status: c.status || '',
     layers: c.layers.map((l) =>
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.layer', l.blob) }
         : l.kind === 'image'
-          ? { id: l.id, kind: 'image', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.img', l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot }
+          ? { id: l.id, kind: 'image', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.img', l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, keys: l.keys || [], kease: l.kease || 'ease' }
           : { id: l.id, kind: 'text', name: l.name, visible: l.visible, opacity: l.opacity, items: l.items },
     ),
   }));
   return {
     json: {
       format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, fps: p.fps, currentCutId: p.currentCutId,
-      bgm: ref('project.bgm', p.bgm), bgmName: p.bgmName, bgmVol: p.bgmVol, cuts,
+      bgm: ref('project.bgm', p.bgm), bgmName: p.bgmName, bgmVol: p.bgmVol, mute: p.mute, atracks: p.atracks,
+      clips: (p.clips || []).map((k) => ({ id: k.id, blob: ref('clip.' + k.id, k.blob), name: k.name, start: k.start, track: k.track, offset: k.offset, len: k.len, vol: k.vol })),
+      vtracks: p.vtracks, tnames: p.tnames || {},
+      vclips: (p.vclips || []).map((k) => ({ ...k, blob: ref('vclip.' + k.id, k.blob) })),
+      cuts,
     },
     blobs,
   };
@@ -92,7 +96,7 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: l.blob ? getBlob(l.blob) : null, canvas: null, rev: 0, savedRev: 0 }
         : l.kind === 'image'
-          ? (l.blob && getBlob(l.blob) ? { id: l.id, kind: 'image', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: getBlob(l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot || 0 } : null)
+          ? (l.blob && getBlob(l.blob) ? { id: l.id, kind: 'image', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: getBlob(l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot || 0, keys: Array.isArray(l.keys) ? l.keys : [], kease: l.kease === 'linear' ? 'linear' : 'ease' } : null)
           : { id: l.id, kind: 'text', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, items: l.items || [] },
     ).filter(Boolean);
     const thumb = c.thumb ? getBlob(c.thumb) : null;
@@ -107,6 +111,8 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
       memo: c.memo || '', dialogue: c.dialogue || '', duration: c.duration ?? 3, modified: !!c.modified,
       persp: c.persp && Array.isArray(c.persp.vps) ? c.persp : null,
       cam: c.cam && c.cam.a && c.cam.b ? c.cam : null,
+      tin: c.tin && c.tin.k ? c.tin : null,
+      tout: c.tout && c.tout.k ? c.tout : null,
       status: ['draft', 'fix', 'ok'].includes(c.status) ? c.status : '',
       tag: c.no,
     } as Cut;
@@ -114,6 +120,12 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
   const p: Project = {
     name: j.name || 'CONTI_STB', version: j.version || 1, cuts, currentCutId: j.currentCutId || cuts[0]?.id || '', fps: j.fps || 24,
     bgm: j.bgm ? getBlob(j.bgm) : null, bgmName: j.bgmName || '', bgmVol: j.bgmVol ?? 0.6,
+    mute: { snd: !!j.mute?.snd, bgm: !!j.mute?.bgm, tr: Array.isArray(j.mute?.tr) ? j.mute.tr : [], vtr: Array.isArray(j.mute?.vtr) ? j.mute.vtr : [] },
+    clips: (j.clips || []).map((k: any) => ({ ...k, blob: k.blob ? getBlob(k.blob) : null })).filter((k: any) => k.blob),
+    atracks: Math.max(1, j.atracks || 2),
+    vclips: (j.vclips || []).map((k: any) => ({ ...k, blob: k.blob ? getBlob(k.blob) : null })).filter((k: any) => k.blob),
+    vtracks: Math.max(1, j.vtracks || 1),
+    tnames: j.tnames && typeof j.tnames === 'object' ? j.tnames : {},
   };
   relabel(p);
   return p;
@@ -145,6 +157,8 @@ export async function loadAutosave(): Promise<Project | null> {
   const blobs = new Map<string, Blob>();
   const keys: string[] = [];
   if (j.bgm) keys.push(j.bgm);
+  for (const k of j.clips || []) if (k.blob) keys.push(k.blob);
+  for (const k of j.vclips || []) if (k.blob) keys.push(k.blob);
   for (const c of j.cuts || []) {
     for (const k of [c.base, c.ref, c.thumb, c.sound]) if (k) keys.push(k);
     for (const l of c.layers || []) if (l.blob) keys.push(l.blob);
@@ -187,13 +201,13 @@ export async function loadBackup(key: string): Promise<Project> {
 const EXT: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/png': 'png',
   'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav',
-  'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm', 'audio/flac': 'flac',
+  'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm', 'audio/flac': 'flac',
 };
 const MIME: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', png: 'image/png',
-  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', webm: 'audio/webm', flac: 'audio/flac', snd: 'application/octet-stream',
+  mp4: 'video/mp4', mov: 'video/quicktime', vid: 'video/mp4', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', webm: 'audio/webm', flac: 'audio/flac', snd: 'application/octet-stream',
 };
-const extOf = (b: Blob) => EXT[b.type] || (b.type.startsWith('audio/') ? 'snd' : 'png');
+const extOf = (b: Blob) => EXT[b.type] || (b.type.startsWith('audio/') ? 'snd' : b.type.startsWith('video/') ? 'vid' : 'png');
 const mimeOf = (name: string) => MIME[(name.match(/\.(\w+)$/)?.[1] || '').toLowerCase()] || 'image/png';
 
 export async function projectToFile(p: Project): Promise<Blob> {

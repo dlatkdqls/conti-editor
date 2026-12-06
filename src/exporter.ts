@@ -1,5 +1,5 @@
 // 내보내기: 컷 PNG, 콘티 시트 PDF, 메모 글
-import { STATUS_LABEL, verTag, type Cut, type Project } from './model';
+import { camMoveShort, STATUS_LABEL, transText, verTag, type Cut, type Project } from './model';
 import { compositeAnnotated, compositeCut, drawCamOverlay, FONT, wrapLines, type Bg } from './render';
 import { canvasToBlob } from './storage';
 import { buildPdf, type PdfPage } from './pdf';
@@ -163,7 +163,7 @@ export async function exportPdfTable(p: Project, cuts: Cut[], progress: (i: numb
         lines.slice(0, max).forEach((l, i) => g.fillText(i === max - 1 && lines.length > max ? l.slice(0, -1) + '…' : l, xs[col] + 8, y + 10 + i * 23));
       };
       text(2, c.dialogue.trim(), '#1565c0');
-      text(3, [c.cam ? '🎥 카메라 이동' : '', c.memo.trim()].filter(Boolean).join(' / '), '#333');
+      text(3, [c.cam ? '🎥 ' + (camMoveShort(c.cam.move) || '카메라 이동') + (c.cam.shake ? ' + 흔들림' : '') : '', transText(c), c.memo.trim()].filter(Boolean).join(' / '), '#333');
       // 시간
       g.fillStyle = '#111';
       g.font = `bold 18px ${FONT}`;
@@ -187,7 +187,7 @@ export async function exportPdfTable(p: Project, cuts: Cut[], progress: (i: numb
 export function notesText(p: Project, cuts: Cut[]): string {
   const lines = [`[${baseName(p)}] 수정 메모 (${cuts.length}컷)`, ''];
   for (const c of cuts) {
-    lines.push(`■ ${c.tag || c.no} (${c.duration}초)` + (c.status ? ` [${STATUS_LABEL[c.status]}]` : '') + (c.cam ? ' 🎥카메라 이동' : ''));
+    lines.push(`■ ${c.tag || c.no} (${c.duration}초)` + (c.status ? ` [${STATUS_LABEL[c.status]}]` : '') + (c.cam ? ` 🎥${camMoveShort(c.cam.move) || '카메라 이동'}` : '') + (transText(c) ? ` [${transText(c)}]` : ''));
     if (c.dialogue.trim()) lines.push(`대사: ${c.dialogue.trim()}`);
     if (c.memo.trim()) lines.push(`메모: ${c.memo.trim()}`);
     lines.push('');

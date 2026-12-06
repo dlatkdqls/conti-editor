@@ -1,5 +1,5 @@
 // 편집 화면: 그리기(S펜 필압), 지우개, 글자, 화면 이동·확대, 실행 취소
-import { defaultCam, newDrawLayer, newImageLayer, newTextLayer, shotOf, uid, type Cam, type CamRect, type Persp, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
+import { camMoveShort, defaultCam, poseAt, type ObjKey, newDrawLayer, newImageLayer, newTextLayer, shotOf, uid, type Cam, type CamRect, type Persp, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
 import { bitmap, compositeCut, drawImageLayer, drawText, textBox } from './render';
 import { flushLayer } from './storage';
 import { outline, recognize } from './shapes';
@@ -19,7 +19,8 @@ type Action =
   | { t: 'raster'; layer: DrawLayer; x: number; y: number; before: ImageData; after: ImageData }
   | { t: 'text'; layer: TextLayer; before: TextItem[]; after: TextItem[] }
   | { t: 'img'; layer: ImageLayer; before: Geo; after: Geo }
-  | { t: 'layers'; before: Layer[]; after: Layer[] };
+  | { t: 'layers'; before: Layer[]; after: Layer[] }
+  | { t: 'keys'; layer: ImageLayer; before: ObjKey[]; after: ObjKey[]; gb: Geo & { op: number }; ga: Geo & { op: number } };
 
 type Geo = { x: number; y: number; w: number; h: number; rot: number };
 const geo = (l: ImageLayer): Geo => ({ x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot });
@@ -39,6 +40,10 @@ export interface EditorEvents {
   pick: (hex: string) => void;
   shape?: (name: string) => void;
   lasso?: (active: boolean) => void;
+  /** 오브젝트 키가 바뀌었을 때 */
+  keys?: () => void;
+  /** 올가미로 떼어 낸 부분을 오브젝트로 만들었을 때 */
+  object?: (l: ImageLayer) => void;
   /** 카메라 프레임을 바꿨을 때 (바꾸기 전 값) */
   cam?: (before: Cam | null) => void;
 }
@@ -339,6 +344,11 @@ export class Editor {
       this.selText = null;
     } else if (a.t === 'img') {
       Object.assign(a.layer, isUndo ? a.before : a.after);
+    } else if (a.t === 'keys') {
+      a.layer.keys = (isUndo ? a.before : a.after).map((k) => ({ ...k }));
+      const g = isUndo ? a.gb : a.ga;
+      Object.assign(a.layer, { x: g.x, y: g.y, w: g.w, h: g.h, rot: g.rot, opacity: g.op });
+      this.ev.keys?.();
     } else {
       const c = this.cut!;
       c.layers = (isUndo ? a.before : a.after).slice();
@@ -623,7 +633,9 @@ export class Editor {
       this.imgDrag = null;
       const after = geo(d.layer);
       if (JSON.stringify(after) !== JSON.stringify(d.before)) {
-        this.push({ t: 'img', layer: d.layer, before: d.before, after });
+        // 키가 있는 오브젝트는 지금 시간에 키를 자동으로 넣는다
+        if (d.layer.keys?.length) this.setKey(d.layer, { ...d.before, op: d.layer.opacity });
+        else this.push({ t: 'img', layer: d.layer, before: d.before, after });
         this.contentChanged();
       }
       return;
@@ -1176,6 +1188,18 @@ export class Editor {
       g.lineTo(bx - Math.cos(ang + 0.45) * hs, by - Math.sin(ang + 0.45) * hs);
       g.closePath(); g.fill();
     }
+    // 카메라 용어
+    const mv = camMoveShort(cam.move);
+    if (mv || cam.shake) {
+      g.font = `bold ${15 * px}px sans-serif`;
+      g.textBaseline = 'top';
+      const txt = '🎥 ' + [mv, cam.shake ? '흔들림' : ''].filter(Boolean).join(' + ');
+      const tw = g.measureText(txt).width;
+      g.fillStyle = 'rgba(0,0,0,0.6)';
+      g.fillRect(A.x + 4 * px, A.y + 4 * px, tw + 10 * px, 22 * px);
+      g.fillStyle = '#fff';
+      g.fillText(txt, A.x + 9 * px, A.y + 8 * px);
+    }
     // 줌 표시
     const z = cam.a.w / cam.b.w;
     if (Math.abs(z - 1) > 0.02) {
@@ -1348,20 +1372,28 @@ export class Editor {
       const k = this.shapeKind;
       if (k === 'rect') g.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
       else if (k === 'ellipse') g.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
-      else {
+      else if (k === 'arrow') {
+        // 머리 크기는 선 굵기에 맞추고, 선은 머리 밑동에서 멈춘다 (굵은 선 끝이 머리 밖으로 삐져나오지 않게)
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+        const L = Math.min(len * 0.6, Math.max(w * 3.2, 16)), H = Math.max(w * 1.7, L * 0.55);
+        const bx = b.x - ux * L, by = b.y - uy * L;
+        g.moveTo(a.x, a.y);
+        g.lineTo(bx + ux * Math.min(w * 0.5, L * 0.3), by + uy * Math.min(w * 0.5, L * 0.3));
+        g.stroke();
+        g.beginPath();
+        g.moveTo(b.x, b.y);
+        g.lineTo(bx - uy * H, by + ux * H);
+        g.lineTo(bx + ux * L * 0.18, by + uy * L * 0.18);
+        g.lineTo(bx + uy * H, by - ux * H);
+        g.closePath();
+        g.fill();
+        return;
+      } else {
         g.moveTo(a.x, a.y);
         g.lineTo(b.x, b.y);
       }
       g.stroke();
-      if (k === 'arrow') {
-        const ang = Math.atan2(b.y - a.y, b.x - a.x), L = Math.max(w * 3.5, 18);
-        g.beginPath();
-        g.moveTo(b.x, b.y);
-        g.lineTo(b.x - Math.cos(ang - 0.45) * L, b.y - Math.sin(ang - 0.45) * L);
-        g.lineTo(b.x - Math.cos(ang + 0.45) * L, b.y - Math.sin(ang + 0.45) * L);
-        g.closePath();
-        g.fill();
-      }
     }, mode);
   }
 
@@ -1513,6 +1545,84 @@ export class Editor {
     f.layer.rev++;
     this.ev.lasso?.(false);
     this.contentChanged();
+  }
+
+  /** 떼어 낸 부분을 따로 움직일 수 있는 오브젝트(이미지 레이어)로 */
+  async lassoToObject() {
+    const f = this.float;
+    const c = this.cut;
+    if (!f || !c) return;
+    this.float = null;
+    const oc = document.createElement('canvas');
+    oc.width = f.canvas.width;
+    oc.height = f.canvas.height;
+    const og = oc.getContext('2d')!;
+    og.translate(oc.width / 2, oc.height / 2);
+    og.scale(f.fx, f.fy);
+    og.drawImage(f.canvas, -oc.width / 2, -oc.height / 2);
+    const blob = await new Promise<Blob>((res, rej) => oc.toBlob((b) => (b ? res(b) : rej(new Error('변환 실패'))), 'image/png'));
+    // 원래 레이어에서 빠진 그림은 한 번의 되돌리기로
+    const lg = f.layer.canvas!.getContext('2d')!;
+    this.push({ t: 'raster', layer: f.layer, x: 0, y: 0, before: f.before, after: lg.getImageData(0, 0, c.w, c.h) });
+    f.layer.rev++;
+    const n = c.layers.filter((l) => l.kind === 'image').length + 1;
+    const l = newImageLayer(blob, f.x, f.y, f.w, f.h, `오브젝트 ${n}`);
+    l.rot = f.rot;
+    const before = c.layers.slice();
+    c.layers.splice(c.layers.indexOf(f.layer) + 1, 0, l);
+    c.activeLayerId = l.id;
+    this.push({ t: 'layers', before, after: c.layers.slice() });
+    this.selImg = l;
+    this.ev.lasso?.(false);
+    this.ev.change('layers');
+    this.contentChanged();
+    this.ev.object?.(l);
+  }
+
+  /* ================= 오브젝트 키 ================= */
+  /** 지금 키 시간 (컷 안 초) */
+  keyT = 0;
+  setKeyTime(t: number) {
+    const c = this.cut;
+    if (!c) return;
+    this.keyT = Math.max(0, t);
+    for (const l of c.layers) {
+      if (l.kind !== 'image' || !l.keys?.length) continue;
+      const p = poseAt(l, this.keyT);
+      Object.assign(l, { x: p.x, y: p.y, w: p.w, h: p.h, rot: p.rot, opacity: p.op });
+    }
+    this.render();
+  }
+  /** 지금 모습을 지금 시간의 키로 (같은 시간 키는 바꾼다). prev = 바꾸기 전 모습 (되돌리기용) */
+  setKey(l: ImageLayer, prev?: Geo & { op: number }) {
+    const before = (l.keys || []).map((k) => ({ ...k }));
+    const t = Math.round(this.keyT * 1000) / 1000;
+    const k: ObjKey = { t, x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, op: l.opacity };
+    const ks = (l.keys || []).filter((x) => Math.abs(x.t - t) > 1e-3);
+    ks.push(k);
+    ks.sort((a, b) => a.t - b.t);
+    l.keys = ks;
+    const cur = { ...geo(l), op: l.opacity };
+    this.push({ t: 'keys', layer: l, before, after: ks.map((x) => ({ ...x })), gb: prev || cur, ga: cur });
+    this.ev.keys?.();
+    this.contentChanged();
+  }
+  delKey(l: ImageLayer) {
+    const t = this.keyT;
+    const before = (l.keys || []).map((k) => ({ ...k }));
+    const ks = before.filter((x) => Math.abs(x.t - t) > 1e-3);
+    if (ks.length === before.length) return false;
+    const g = { ...geo(l), op: l.opacity };
+    l.keys = ks;
+    this.push({ t: 'keys', layer: l, before, after: ks.map((x) => ({ ...x })), gb: g, ga: g });
+    this.setKeyTime(t);
+    this.ev.keys?.();
+    this.contentChanged();
+    return true;
+  }
+  /** 키 오브젝트 투명도를 바꾼 뒤 */
+  autoKey(l: ImageLayer, prevOp: number) {
+    if (l.keys?.length) this.setKey(l, { ...geo(l), op: prevOp });
   }
 
   lassoCancel() {

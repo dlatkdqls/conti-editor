@@ -1,7 +1,8 @@
 // 영상(MP4) 내보내기: 컷마다 정한 시간대로 그림을 넣고, 컷 사운드를 섞는다
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import type { Cut } from './model';
-import { compositeCut, drawCamFrame, FONT, wrapLines, type Bg } from './render';
+import type { AudioClip, Cut, VideoClip } from './model';
+import { FONT, wrapLines, type Bg } from './render';
+import { ImgCache, isStatic, layoutCuts, paintAt, VideoPool } from './frames';
 
 export interface VideoOpts {
   w: number;
@@ -13,6 +14,8 @@ export interface VideoOpts {
   sound: boolean;
   bgm?: Blob | null; // 전체 음악
   bgmVol?: number;
+  clips?: AudioClip[]; // 자유 배치 사운드 클립 (끈 트랙은 빼고 넘긴다)
+  vclips?: VideoClip[]; // 겹치는 동영상 (끈 트랙은 빼고 넘긴다)
 }
 
 const durOf = (c: Cut): number => (c.duration > 0 ? c.duration : 1);
@@ -41,12 +44,8 @@ async function pickAudioCodec(): Promise<{ enc: string; mux: 'aac' | 'opus' } | 
   return null;
 }
 
-/** 한 컷 그림을 영상 크기에 맞춘 캔버스로 (k = 컷 안 진행 0~1, 카메라 움직임용) */
-function cutFrame(c: Cut, im: HTMLCanvasElement, k: number, o: VideoOpts, cv: HTMLCanvasElement): void {
-  const g = cv.getContext('2d')!;
-  g.fillStyle = '#000';
-  g.fillRect(0, 0, o.w, o.h);
-  drawCamFrame(g, im, c, k, o.w, o.h);
+/** 그림 위에 컷 번호·자막 */
+function overlay(c: Cut, o: VideoOpts, g: CanvasRenderingContext2D): void {
   const fs = Math.max(14, Math.round(Math.min(o.w, o.h) / 26));
   if (o.label) {
     g.font = `bold ${Math.round(fs * 0.8)}px ${FONT}`;
@@ -97,7 +96,7 @@ async function cutAudio(c: Cut, frames: number): Promise<AudioBuffer | null> {
 export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: string) => void): Promise<Blob> {
   if (!canEncodeVideo()) throw new Error('이 브라우저는 영상 만들기를 지원하지 않습니다 (크롬 최신판을 써 주세요)');
   const vcodec = await pickVideoCodec(o.w, o.h, o.fps);
-  const hasSound = o.sound && (cuts.some((c) => c.sound) || !!o.bgm);
+  const hasSound = (o.sound && cuts.some((c) => c.sound)) || !!o.bgm || !!o.clips?.length;
   const acodec = hasSound ? await pickAudioCodec() : null;
 
   const muxer = new Muxer({
@@ -117,6 +116,11 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
   const cv = document.createElement('canvas');
   cv.width = o.w;
   cv.height = o.h;
+  const g = cv.getContext('2d')!;
+  const { starts } = layoutCuts(cuts);
+  const cache = new ImgCache(o.bg, Math.round(Math.max(o.w, o.h) * 1.2), 4);
+  let hold: VideoFrame | null = null, holdCut = -1;
+  const pool = new VideoPool();
   const totalFrames = cuts.reduce((t, c) => t + Math.max(1, Math.round(durOf(c) * o.fps)), 0);
   let fi = 0;
   let aPos = 0; // 소리 위치(샘플)
@@ -124,18 +128,24 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
   const wait = async () => { while (venc.encodeQueueSize > 20 || (aenc && aenc.encodeQueueSize > 20)) await new Promise((r) => setTimeout(r, 5)); };
   // 전체 음악을 영상 길이만큼 미리 풀어 둔다
   let bgmL: Float32Array | null = null, bgmR: Float32Array | null = null;
-  if (aenc && o.bgm) {
-    progress('음악 준비 중…');
+  if (aenc && (o.bgm || o.clips?.length)) {
+    progress('음악·사운드 클립 섞는 중…');
     try {
       const total = Math.max(1, Math.round((totalFrames / o.fps) * SR));
       const off = new OfflineAudioContext(2, total, SR);
-      const buf = await off.decodeAudioData(await o.bgm.arrayBuffer());
-      const src = off.createBufferSource();
-      const gain = off.createGain();
-      gain.gain.value = o.bgmVol ?? 0.6;
-      src.buffer = buf;
-      src.connect(gain).connect(off.destination);
-      src.start(0);
+      const place = async (b: Blob, vol: number, at: number, from: number, len?: number) => {
+        try {
+          const buf = await off.decodeAudioData(await b.arrayBuffer());
+          const src = off.createBufferSource();
+          const gain = off.createGain();
+          gain.gain.value = vol;
+          src.buffer = buf;
+          src.connect(gain).connect(off.destination);
+          src.start(at, from, len);
+        } catch (e) { console.error(e); }
+      };
+      if (o.bgm) await place(o.bgm, o.bgmVol ?? 0.6, 0, 0);
+      for (const k of o.clips || []) await place(k.blob, k.vol ?? 1, Math.max(0, k.start), k.offset, k.len);
       const r = await off.startRendering();
       bgmL = r.getChannelData(0);
       bgmR = r.getChannelData(1);
@@ -146,28 +156,26 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
     const c = cuts[ci];
     const n = Math.max(1, Math.round(durOf(c) * o.fps));
     progress(`영상 만드는 중… 컷 ${ci + 1}/${cuts.length} · ${Math.round((fi / totalFrames) * 100)}%`);
-    const im = await compositeCut(c, Math.max(o.w, o.h) * (c.cam ? 2.5 : 1.2), o.bg);
-    if (c.cam) {
-      // 카메라가 움직이는 컷은 프레임마다 새로 그린다
-      for (let k = 0; k < n; k++) {
-        if (err) throw err;
-        await wait();
-        cutFrame(c, im, n > 1 ? k / (n - 1) : 0, o, cv);
-        const f = new VideoFrame(cv, { timestamp: Math.round((fi + k) * usPerFrame) });
-        venc.encode(f, { keyFrame: k === 0 || (fi + k) % (o.fps * 2) === 0 });
+    for (let k = 0; k < n; k++) {
+      if (err) throw err;
+      await wait();
+      const tt = (k / n) * durOf(c);
+      const ts = Math.round((fi + k) * usPerFrame);
+      const key = k === 0 || (fi + k) % (o.fps * 2) === 0;
+      // 카메라·전환·키가 없는 구간은 앞 프레임을 그대로 다시 쓴다
+      const still = isStatic(cuts, ci, tt, starts[ci] + tt, o.vclips);
+      if (still && hold && holdCut === ci) {
+        const f = new VideoFrame(hold, { timestamp: ts });
+        venc.encode(f, { keyFrame: key });
         f.close();
+        continue;
       }
-    } else {
-      cutFrame(c, im, 0, o, cv);
-      const base = new VideoFrame(cv, { timestamp: Math.round(fi * usPerFrame) });
-      for (let k = 0; k < n; k++) {
-        if (err) throw err;
-        await wait();
-        const f = k === 0 ? base : new VideoFrame(base, { timestamp: Math.round((fi + k) * usPerFrame) });
-        venc.encode(f, { keyFrame: k === 0 || (fi + k) % (o.fps * 2) === 0 });
-        if (k !== 0) f.close();
-      }
-      base.close();
+      await paintAt(g, o.w, o.h, cuts, starts, starts[ci] + tt, cache, o.vclips?.length ? { vclips: o.vclips, pool, mode: 'exact', sound: false } : undefined);
+      overlay(c, o, g);
+      const f = new VideoFrame(cv, { timestamp: ts });
+      venc.encode(f, { keyFrame: key });
+      if (still) { hold?.close(); hold = f; holdCut = ci; }
+      else f.close();
     }
 
     if (aenc) {
@@ -196,6 +204,8 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
     }
     fi += n;
   }
+  hold?.close();
+  pool.dispose();
   progress('영상 마무리 중…');
   await venc.flush();
   if (aenc) await aenc.flush();

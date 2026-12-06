@@ -110,6 +110,7 @@
           <p class="dim">예: ABC_EP01_LAY_V02_C001.png → 컷 C001 (같은 컷은 가장 높은 버전만)</p>
         </div>
         <div id="zoomInfo" class="zoominfo"></div>
+        <div id="tlPreviewWrap" hidden><canvas id="tlPreview"></canvas><div id="tlPrevSub" class="plsub" hidden></div></div>
       </div>
     </section>
 
@@ -146,6 +147,18 @@
             <button id="camSwap" title="시작 ↔ 끝 바꾸기">⇄</button>
             <button id="camDel" title="카메라 움직임 빼기">✕</button>
           </div>
+          <div class="row wrap">
+            <select id="camMove" title="카메라 용어로 시작·끝 프레임 만들기"></select>
+            <select id="camAmt" title="세기"><option value="0.15">약하게</option><option value="0.3" selected>보통</option><option value="0.45">세게</option></select>
+          </div>
+          <label class="row small">📳 흔들림(핸드헬드) <input id="camShake" type="range" min="0" max="100" value="0" /></label>
+        </div>
+        <div class="soundbox">
+          <div class="row"><b class="small">🎞 전환</b><span id="trInfo" class="dim small grow"></span></div>
+          <label class="row small">들어올 때 <select id="trIn"><option value="">컷 (바로)</option><option value="fade">페이드 인 (검정에서)</option><option value="white">화이트 인 (흰색에서)</option><option value="dissolve">디졸브 (앞 컷과 겹침)</option></select>
+            <input id="trInD" type="number" min="0.05" step="0.1" value="0.5" title="초" />초</label>
+          <label class="row small">나갈 때 <select id="trOut"><option value="">컷 (바로)</option><option value="fade">페이드 아웃 (검정으로)</option><option value="white">화이트 아웃 (흰색으로)</option></select>
+            <input id="trOutD" type="number" min="0.05" step="0.1" value="0.5" title="초" />초</label>
         </div>
         <label class="col">대사 <textarea id="cutDialogue" rows="3"></textarea></label>
         <label class="col">메모 (고칠 점) <textarea id="cutMemo" rows="4"></textarea></label>
@@ -167,6 +180,19 @@
           <button id="btnLayerDel" class="mini">삭제</button>
         </div>
         <label class="row small"><input id="baseVisible" type="checkbox" checked /> 원본 이미지 보이기</label>
+        <div class="soundbox" id="keyBox">
+          <div class="row"><b class="small">🔑 오브젝트 키 (움직임)</b><span id="keyInfo" class="dim small grow"></span></div>
+          <div class="row small">시간 <input id="keyT" type="range" min="0" value="0" step="1" class="grow" /> <span id="keyTV" class="tltime"></span></div>
+          <div id="keyBar" class="keybar"></div>
+          <div class="row wrap">
+            <button id="keyPrev" class="mini" title="앞 키로">◀</button>
+            <button id="keyAdd" class="mini primary" title="지금 모습을 이 시간의 키로 (K)">◆ 키 넣기</button>
+            <button id="keyNext" class="mini" title="다음 키로">▶</button>
+            <button id="keyDel" class="mini" title="이 시간의 키 지우기">✕ 키</button>
+            <select id="keyEase" title="키 사이 움직임"><option value="ease">부드럽게</option><option value="linear">일정하게</option></select>
+          </div>
+          <p class="dim small" id="keyHelp">👆 선택 도구로 이미지나 오브젝트(올가미 → 🧩 오브젝트로)를 고르세요. 시간을 옮기고 위치·크기·회전·투명도를 바꾼 뒤 ◆ 키. 키가 2개 이상이면 재생에서 움직입니다.</p>
+        </div>
       </section>
       <section class="box">
         <h3>입력</h3>
@@ -178,17 +204,52 @@
 
   <div id="timeline" hidden>
     <div class="tlhead">
-      <b class="small">🎞 타임라인</b><span id="tlInfo" class="dim small"></span>
+      <button id="tlPlay" class="accent" title="재생 막대 위치부터 재생 / 멈춤">▶</button>
+      <button id="tlStart" class="mini" title="처음으로">⏮</button>
+      <span id="tlTime" class="tltime">0:00+00</span>
+      <button id="tlEdit" class="mini" title="미리보기를 닫고 재생 막대가 있는 컷을 편집" hidden>✎ 편집으로</button>
+      <span id="tlInfo" class="dim small"></span>
+      <span id="vcPanel" class="row small" hidden>
+        <b>🎞 선택한 영상</b>
+        <select id="vcPos" title="화면 안 위치"><option value="full">화면 가득</option><option value="c">가운데</option><option value="tl">왼쪽 위</option><option value="tr">오른쪽 위</option><option value="bl">왼쪽 아래</option><option value="br">오른쪽 아래</option></select>
+        크기 <input id="vcSize" type="range" min="10" max="150" />
+        투명도 <input id="vcOp" type="range" min="5" max="100" />
+        <label><input id="vcAudio" type="checkbox" /> 영상 소리</label>
+      </span>
       <span class="grow"></span>
-      <span class="small">🎵 전체 음악</span><span id="bgmName" class="dim small bgmname"></span>
-      <button id="bgmAdd" class="mini" title="영상 전체에 깔 음악 넣기">＋ 음악</button>
-      <input id="bgmVol" type="range" min="0" max="100" value="60" title="음악 크기" />
-      <button id="bgmDel" class="mini" title="음악 빼기">✕</button>
       <label class="small row">확대 <input id="tlZoom" type="range" min="10" max="240" value="40" /></label>
     </div>
-    <div id="tlScroll"><div id="tlTrack"></div><div id="tlBgm"></div></div>
+    <div class="tlbody">
+      <div class="tllabels">
+        <div class="tll tll-ruler"></div>
+        <div id="tlLabVid"></div>
+        <div class="tll tll-add"><button id="tlAddVTrack" class="mini" title="영상 트랙을 한 줄 더 (위 줄일수록 위에 겹칩니다)">＋ 영상 트랙</button></div>
+        <div class="tll tll-v">🎬 <input class="tname" data-key="pic" /></div>
+        <div class="tll tll-a"><span>🔊 <input class="tname" data-key="snd" /></span><button id="muteSnd" class="mini" title="컷 사운드 트랙 끄기/켜기">켬</button></div>
+        <div id="tlLabFree"></div>
+        <div class="tll tll-add"><button id="tlAddTrack" class="mini" title="사운드 클립 트랙을 한 줄 더">＋ 사운드 트랙</button></div>
+        <div class="tll tll-a"><span>🎵 <input class="tname" data-key="bgm" /></span><button id="muteBgm" class="mini" title="음악 트랙 끄기/켜기">켬</button>
+          <button id="bgmAdd" class="mini" title="영상 전체에 깔 음악 넣기">＋</button><button id="bgmDel" class="mini" title="음악 빼기">✕</button></div>
+        <div class="tll tll-vol small">음악 크기 <input id="bgmVol" type="range" min="0" max="100" value="60" /> <span id="bgmName" class="dim bgmname"></span></div>
+      </div>
+      <div id="tlScroll">
+        <div id="tlInner">
+          <div id="tlRuler" title="눌러서 끌면 재생 막대가 움직입니다"></div>
+          <div id="tlVid"></div>
+          <div class="tltrack tladd"></div>
+          <div id="tlTrack"></div>
+          <div id="tlSnd" class="tltrack"></div>
+          <div id="tlFree"></div>
+          <div class="tltrack tladd"></div>
+          <div id="tlBgm" class="tltrack"></div>
+          <div id="tlHead"><div class="knob"></div></div>
+        </div>
+      </div>
+    </div>
   </div>
   <input id="fileBgm" type="file" accept="audio/*" hidden />
+  <input id="fileClip" type="file" accept="audio/*" multiple hidden />
+  <input id="fileVClip" type="file" accept="video/*" multiple hidden />
 
   <!-- 글자 편집 패널 -->
   <div id="textPanel" class="floating" hidden>
@@ -409,6 +470,7 @@
     <button id="lsFlipX" title="좌우 뒤집기">⇋ 좌우</button>
     <button id="lsFlipY" title="상하 뒤집기">⇅ 상하</button>
     <button id="lsDel" title="떼어 낸 부분 지우기">🗑 지우기</button>
+    <button id="lsObj" title="떼어 낸 부분을 따로 움직이는 오브젝트로 (키 애니메이션용)">🧩 오브젝트로</button>
     <button id="lsCancel" title="원래대로">취소</button>
     <button id="lsOk" class="primary" title="여기에 놓기 (Enter)">✔ 확정</button>
   </div>

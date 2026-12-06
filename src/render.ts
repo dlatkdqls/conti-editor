@@ -1,5 +1,5 @@
 // 컷 합성(원본 + 레이어 + 글자)과 글자 그리기
-import { camAt, type Cut, type ImageLayer, type TextItem } from './model';
+import { camAt, camMoveShort, poseAt, transText, type Cut, type ImageLayer, type TextItem } from './model';
 
 export const FONT = '"Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif';
 
@@ -72,7 +72,8 @@ export function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: num
 /** 배경: base = 콘티 그림, ref = 3D 이미지(없으면 콘티) */
 export type Bg = 'base' | 'ref';
 
-export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut, bg: Bg = 'base'): Promise<void> {
+/** time(컷 안 초)을 주면 오브젝트 키대로 움직인 모습 */
+export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut, bg: Bg = 'base', time?: number): Promise<void> {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, cut.w, cut.h);
   if (bg === 'ref' && cut.ref) {
@@ -89,7 +90,11 @@ export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut, bg: Bg = 
       if (l.canvas) ctx.drawImage(l.canvas, 0, 0);
       else if (l.blob) ctx.drawImage(await bitmap(l.blob), 0, 0);
     } else if (l.kind === 'image') {
-      drawImageLayer(ctx, l, await bitmap(l.blob));
+      if (time !== undefined && l.keys?.length) {
+        const p = poseAt(l, time);
+        ctx.globalAlpha = Math.max(0, Math.min(1, p.op));
+        drawImageLayer(ctx, { ...l, ...p }, await bitmap(l.blob));
+      } else drawImageLayer(ctx, l, await bitmap(l.blob));
     } else {
       for (const t of l.items) drawText(ctx, t);
     }
@@ -97,14 +102,14 @@ export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut, bg: Bg = 
   }
 }
 
-export async function compositeCut(cut: Cut, maxW = 0, bg: Bg = 'base'): Promise<HTMLCanvasElement> {
+export async function compositeCut(cut: Cut, maxW = 0, bg: Bg = 'base', time?: number): Promise<HTMLCanvasElement> {
   const s = maxW && cut.w > maxW ? maxW / cut.w : 1;
   const c = document.createElement('canvas');
   c.width = Math.round(cut.w * s);
   c.height = Math.round(cut.h * s);
   const ctx = c.getContext('2d')!;
   ctx.scale(s, s);
-  await drawCut(ctx, cut, bg);
+  await drawCut(ctx, cut, bg, time);
   return c;
 }
 
@@ -122,7 +127,7 @@ export function drawCamOverlay(ctx: CanvasRenderingContext2D, cut: Cut, s: numbe
   if (L > 2) {
     const ang = Math.atan2(by - ay, bx - ax), hs = Math.min(L * 0.4, (lw / s) * 6);
     ctx.strokeStyle = ctx.fillStyle = '#1e88e5';
-    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx - Math.cos(ang) * hs * 0.7, by - Math.sin(ang) * hs * 0.7); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(bx, by);
     ctx.lineTo(bx - Math.cos(ang - 0.45) * hs, by - Math.sin(ang - 0.45) * hs);
     ctx.lineTo(bx - Math.cos(ang + 0.45) * hs, by - Math.sin(ang + 0.45) * hs);
@@ -173,7 +178,8 @@ export async function compositeAnnotated(cut: Cut, projectLabel: string, bg: Bg 
   let y = img.height + fs * 0.6;
   ctx.fillStyle = '#111';
   ctx.font = `bold ${Math.round(fs * 1.1)}px ${FONT}`;
-  ctx.fillText(`${cut.tag || cut.no}  ·  ${cut.duration}초` + (cut.cam ? '  ·  🎥 카메라 이동' : ''), padX, y);
+  const extra = [cut.cam ? '🎥 ' + (camMoveShort(cut.cam.move) || '카메라 이동') : '', transText(cut)].filter(Boolean).join('  ·  ');
+  ctx.fillText(`${cut.tag || cut.no}  ·  ${cut.duration}초` + (extra ? '  ·  ' + extra : ''), padX, y);
   ctx.font = `${Math.round(fs * 0.8)}px ${FONT}`;
   ctx.fillStyle = '#777';
   const lab = projectLabel;
