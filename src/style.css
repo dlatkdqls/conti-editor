@@ -46,8 +46,10 @@ input[type="range"] { accent-color: var(--accent); }
 .seg .tool:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
 .seg .tool:last-child { border-radius: 0 8px 8px 0; }
 .sizebox input { width: 110px; }
-.sizedot { display: inline-block; border-radius: 50%; background: #e53935; }
-#sizeVal { width: 22px; text-align: right; color: var(--dim); font-size: 13px; }
+/* 점 크기가 바뀌어도 옆 막대가 밀리지 않도록 자리를 고정한다 */
+.sizedot { display: inline-block; border-radius: 50%; background: #e53935; flex: none; }
+.dotbox { width: 28px; height: 28px; flex: none; display: flex; align-items: center; justify-content: center; }
+#sizeVal { width: 30px; flex: none; text-align: right; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
 #swatches button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 50%; border: 2px solid #555; }
 #swatches button.on { border-color: #fff; box-shadow: 0 0 0 2px var(--sel); }
 #color { width: 38px; height: 34px; padding: 0; border: none; background: none; }
