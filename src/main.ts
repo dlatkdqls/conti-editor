@@ -2374,6 +2374,26 @@ function paintSel() {
   document.querySelectorAll<HTMLElement>('.tlclip.fx, .tlclip.vid').forEach((x) => x.classList.toggle('sel', msel.has('k:' + x.dataset.id) || (!msel.size && x.dataset.id === selClip)));
   $('tlSelInfo').textContent = msel.size > 1 ? `${msel.size}개 선택 (함께 옮기기 · Delete로 지우기)` : '';
 }
+/** 고른 영상·사운드 클립을 1프레임(Shift면 설정한 프레임)씩 옮기기. 연달아 누른 것은 되돌리기 한 번으로 */
+let nudgeT = 0;
+function nudgeSel(dir: -1 | 1, big: boolean) {
+  const ks = msel.size ? allClips().filter((k) => msel.has('k:' + k.id)) : allClips().filter((k) => k.id === selClip);
+  if (!ks.length) { toast('먼저 옮길 영상·사운드 클립을 누르세요', 1500); return; }
+  const fps = fpsOf();
+  let n = big ? tlStepN : 1;
+  // 맨 앞(0초)보다 앞으로는 못 간다
+  if (dir < 0) n = Math.min(n, ...ks.map((k) => Math.round(k.start * fps)));
+  if (n <= 0) { toast('맨 앞입니다', 900); return; }
+  pBegin();
+  for (const k of ks) k.start = Math.max(0, round3((Math.round(k.start * fps) + dir * n) / fps));
+  clearTimeout(nudgeT);
+  nudgeT = window.setTimeout(() => pCommit('클립 프레임 이동'), 700);
+  audioKey = '';
+  layoutTimeline();
+  scheduleSave();
+  const k0 = ks[0];
+  $('tlSelInfo').textContent = `${ks.length > 1 ? ks.length + '개 ' : ''}${dir > 0 ? '→' : '←'} ${n}f · 시작 ${fmtTime(k0.start, fps)}`;
+}
 /** 클립 위치를 화면에 (줄이 바뀌면 그 줄로) */
 function refreshClipEls() {
   for (const x of allClips()) {
@@ -2874,6 +2894,8 @@ $('tlPlay').addEventListener('click', () => {
 });
 $('tlStart').addEventListener('click', () => { tlSeek(tlIn()); if (tlp.playing && tlp.dir > 0) tlp.audio.sync(project, project.cuts, layoutCuts(project.cuts).starts, tlp.t, true, true); });
 $('tlSetIn').addEventListener('click', () => setInOut('in', tlp.t));
+$('tlNudgeL').addEventListener('click', (e) => nudgeSel(-1, e.shiftKey));
+$('tlNudgeR').addEventListener('click', (e) => nudgeSel(1, e.shiftKey));
 $('tlSetOut').addEventListener('click', () => setInOut('out', tlp.t));
 $('tlClrIO').addEventListener('click', () => { project.inPoint = 0; project.duration = 0; layoutTimeline(); scheduleSave(); toast('인·아웃을 지웠습니다 (처음~끝 전체)', 1500); });
 $('tlEdit').addEventListener('click', () => tlExit(true));
@@ -3851,6 +3873,9 @@ window.addEventListener('keydown', (e) => {
   if (typing()) { if (e.key === 'Escape') editor.commitTextEdit(); return; }
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
   if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); doRedo(); return; }
+  // , . = 고른 클립 1프레임 · Shift(< >) = 설정한 프레임만큼 옮기기
+  const nd = e.code === 'Comma' || e.key === ',' || e.key === '<' ? -1 : e.code === 'Period' || e.key === '.' || e.key === '>' ? 1 : 0;
+  if (nd && !tl.hidden && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); nudgeSel(nd, e.shiftKey); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // 타임라인이 열려 있으면 I·O = 인·아웃 (Shift = 지우기). 스포이드는 버튼으로
   if ((k === 'i' || k === 'o') && !tl.hidden) { e.preventDefault(); setInOut(k === 'i' ? 'in' : 'out', e.shiftKey ? null : tlp.t); return; }
