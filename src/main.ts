@@ -2563,8 +2563,30 @@ viewBtns.forEach((b) => b.addEventListener('click', () => setView(b.dataset.view
 setView(editor.compare);
 ovAlpha.addEventListener('input', () => { editor.overlayAlpha = +ovAlpha.value / 100; editor.render(); });
 
-$('btnCuts').addEventListener('click', () => { $('cutlist').classList.toggle('closed'); });
-$('btnSide').addEventListener('click', () => { $('side').classList.toggle('closed'); });
+/* 컷 목록·정보 칸 열고 닫기 (좁은 화면에서는 그림 위에 떠서 열린다) */
+const narrowMq = window.matchMedia('(max-width: 1400px)');
+const panelKey = (id: string) => `ui.${id}.${narrowMq.matches ? 'narrow' : 'wide'}`;
+function applyPanels() {
+  for (const id of ['cutlist', 'side']) {
+    const v = localStorage.getItem(panelKey(id));
+    // 좁은 화면은 처음에 닫아 두고 그림을 넓게 쓴다
+    $(id).classList.toggle('closed', v ? v === 'closed' : narrowMq.matches);
+  }
+  document.body.classList.toggle('narrow', narrowMq.matches);
+}
+function togglePanel(id: string) {
+  const el = $(id);
+  el.classList.toggle('closed');
+  localStorage.setItem(panelKey(id), el.classList.contains('closed') ? 'closed' : 'open');
+}
+$('btnCuts').addEventListener('click', () => togglePanel('cutlist'));
+$('btnSide').addEventListener('click', () => togglePanel('side'));
+narrowMq.addEventListener('change', applyPanels);
+applyPanels();
+if (narrowMq.matches && !localStorage.getItem('ui.narrowHint')) {
+  localStorage.setItem('ui.narrowHint', '1');
+  setTimeout(() => toast('화면이 좁아서 ☰ 컷 목록과 ☷ 정보 칸은 그림 위에 떠서 열립니다. 그림 칸은 늘 넓게 쓰여요.', 6000), 1200);
+}
 
 const fingerIn = $<HTMLInputElement>('fingerDraw');
 fingerIn.checked = localStorage.getItem('fingerDraw') === '1';
@@ -3628,7 +3650,7 @@ $('vcDetach').addEventListener('click', async () => {
     tb.classList.remove('compact');
     const kids = [...tb.children] as HTMLElement[];
     const wraps = () => kids.some((k) => k.offsetParent && k.offsetTop > kids[0].offsetTop + 8);
-    if (wraps()) tb.classList.add('compact');
+    if (wraps() || tb.scrollWidth > tb.clientWidth + 2) tb.classList.add('compact');
   };
   new ResizeObserver(fit).observe(document.body);
   fit();

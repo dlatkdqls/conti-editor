@@ -289,3 +289,34 @@ dialog.wide { width: min(1100px, 94vw); }
 #topbar.compact .ftab .lbl { display: inline; font-size: 0; }
 #topbar.compact .ftab .lbl::after { content: '▾'; font-size: 12px; }
 #topbar.compact .projname { width: 120px; }
+
+/* 좁은 화면(탭 1280 등): 컷 목록·정보 칸을 그림 위에 띄운다 → 그림 칸은 늘 넓게 */
+body.narrow #main { position: relative; }
+body.narrow #cutlist, body.narrow #side { position: absolute; top: 0; bottom: 0; z-index: 25; box-shadow: 0 0 16px #000a; max-width: 85vw; }
+body.narrow #cutlist { left: 0; }
+body.narrow #side { right: 0; }
+body.narrow #splitL, body.narrow #splitR { display: none; }
+body.narrow #timeline { max-height: 42vh; }
+body.narrow #topbar, body.narrow #subbar { padding-top: 3px; padding-bottom: 3px; }
+/* 좁은 화면: 위쪽 줄·타임라인 머리줄을 한 줄로 (넘치면 옆으로 밀어서 보기) */
+body.narrow #topbar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; gap: 4px; scrollbar-width: thin; }
+body.narrow #topbar > * { flex-shrink: 0; }
+body.narrow #topbar button, body.narrow #subbar button { padding: 5px 7px; }
+body.narrow #topbar .grow { flex: 1 0 0; }
+body.narrow .projname, body.narrow #topbar.compact .projname { width: 78px; }
+body.narrow #brushKind { max-width: 76px; }
+body.narrow .sizebox input { width: 64px; }
+body.narrow #sizeVal { display: none; }
+body.narrow #swatches { gap: 2px; }
+body.narrow #swatches button { width: 24px; min-width: 24px; height: 24px; min-height: 24px; }
+body.narrow #topbar .sep { margin: 0; }
+body.narrow .tlhead { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
+body.narrow .tlhead > * { flex-shrink: 0; }
+body.narrow #timeline { max-height: 36vh; }
+body.narrow #projVer, body.narrow #topbar > .sep { display: none; }
+body.narrow .projname, body.narrow #topbar.compact .projname { width: 64px; }
+body.narrow #swatches button { width: 21px; min-width: 21px; height: 21px; min-height: 21px; }
+body.narrow #topbar .ftab { padding: 5px 4px; }
+body.narrow #topbar button.icon { padding: 5px 6px; min-width: 0; }
+body.narrow #side { max-width: min(340px, 80vw); }
+body.narrow #cutlist { max-width: min(220px, 40vw); }

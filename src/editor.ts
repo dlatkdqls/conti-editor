@@ -382,7 +382,9 @@ export class Editor {
     const had = this.viewW > 0;
     this.viewW = r.width;
     this.viewH = r.height;
-    if (this.cut && (!this.fitted || this.autoFit)) { this.fit(); return; }
+    // 칸이 크게 바뀌면(화면 돌리기, 칸 열고 닫기, 타임라인) 확대해 둔 상태여도 다시 맞춘다
+    const big = had && (Math.abs(dw) > Math.max(40, this.viewW * 0.08) || Math.abs(dh) > Math.max(40, this.viewH * 0.08));
+    if (this.cut && (!this.fitted || this.autoFit || big)) { this.fit(); return; }
     // 확대해 둔 상태면 배율은 두고 가운데만 유지한다
     if (had) { this.ox += dw / 2; this.oy += dh / 2; }
     this.render();
