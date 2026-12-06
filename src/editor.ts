@@ -80,6 +80,8 @@ export class Editor {
   curveFair = +(localStorage.getItem('curveFair') ?? 5);
   /** 시작·끝 살리기 0~20 (양 끝을 화면 세기×5px만큼 그린 그대로 둔다) */
   curveKeep = +(localStorage.getItem('curveKeep') ?? 4);
+  /** 꺾임 살리기 0~20 (0 = 끔, 올릴수록 덜 꺾인 곳까지 살린다) */
+  curveCorner = +(localStorage.getItem('curveCorner') ?? 10);
   /** 펜 끝 모양 */
   tip: 'round' | 'square' = localStorage.getItem('tip') === 'square' ? 'square' : 'round';
   /** 투시 가이드 */
@@ -1896,15 +1898,65 @@ export class Editor {
     }
   }
 
-  /** 곡선 정리: 손떨림을 걷어 내고 매끈하게. 굵기·필압은 길이 비율로 옮긴다 */
+  /**
+   * 곡선 정리: 손떨림을 걷어 내고 매끈하게. 굵기·필압은 길이 비율로 옮긴다.
+   * 날카롭게 꺾인 곳(숫자 3의 가운데 등)은 나눠서 따로 정리해 꺾임을 살린다.
+   */
   private cleanStroke(s: NonNullable<Editor['stroke']>) {
     const n = s.pts.length;
     if (n < 6) return;
     const total = s.pts[n - 1].d;
     if (total * this.scale < 30) return; // 점·짧은 빗금은 그대로
     const eps = (1.5 + this.curveK) / this.scale; // 화면 2.5~21.5px 떨림을 걷는다
-    const xy = cleanCurve(s.pts, eps, Math.max(0.75, 1.5 / this.scale), (this.curveFair * 4) / this.scale);
-    if (xy.length < 2) return;
+    const cuts = [0, ...this.findCorners(s.pts, eps), n - 1];
+    const out: Pt[] = [];
+    for (let c = 0; c + 1 < cuts.length; c++) {
+      const seg = s.pts.slice(cuts[c], cuts[c + 1] + 1);
+      const part = this.cleanSeg(seg, eps);
+      out.push(...(out.length ? part.slice(1) : part));
+    }
+    let D = 0;
+    out.forEach((q, i) => { if (i) D += Math.hypot(q.x - out[i - 1].x, q.y - out[i - 1].y); q.d = D; });
+    this.replacePts(s, out);
+  }
+
+  /** 꺾인 점 찾기: 앞뒤 일정 길이를 본 방향이 thr도 넘게 바뀌는 곳 (가장 크게 꺾인 점 하나씩) */
+  private findCorners(P: Pt[], eps: number): number[] {
+    if (this.curveCorner <= 0) return [];
+    const thr = ((125 - this.curveCorner * 4.5) * Math.PI) / 180; // 1 → 120도, 10 → 80도, 20 → 35도
+    const n = P.length, total = P[n - 1].d;
+    const win = Math.max(eps * 1.5, 10 / this.scale);
+    const turn = new Float32Array(n);
+    let a = 0, b = 0;
+    for (let i = 0; i < n; i++) {
+      const d = P[i].d;
+      if (d < win || total - d < win) continue;
+      while (a < i && P[a + 1].d <= d - win) a++;
+      if (b < i) b = i;
+      while (b < n - 1 && P[b].d < d + win) b++;
+      const v1x = P[i].x - P[a].x, v1y = P[i].y - P[a].y, v2x = P[b].x - P[i].x, v2y = P[b].y - P[i].y;
+      const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+      if (l1 < win * 0.3 || l2 < win * 0.3) continue;
+      turn[i] = Math.acos(Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2))));
+    }
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (turn[i] < thr) continue;
+      // 앞뒤 win 안에서 가장 크게 꺾인 점만
+      let best = true;
+      for (let k = i - 1; k >= 0 && P[i].d - P[k].d < win; k--) if (turn[k] > turn[i]) { best = false; break; }
+      for (let k = i + 1; best && k < n && P[k].d - P[i].d < win; k++) if (turn[k] >= turn[i]) best = false;
+      if (best && (!out.length || P[i].d - P[out[out.length - 1]].d > win)) out.push(i);
+    }
+    return out;
+  }
+
+  /** 획 한 조각 정리 (양 끝은 그 자리 그대로, keep 길이는 그린 모양을 살린다) */
+  private cleanSeg(seg: Pt[], eps: number): Pt[] {
+    const n = seg.length, d0 = seg[0].d, total = seg[n - 1].d - d0;
+    if (n < 4 || total < eps * 2) return seg.map((q) => ({ ...q }));
+    const xy = cleanCurve(seg, eps, Math.max(0.75, 1.5 / this.scale), (this.curveFair * 4) / this.scale);
+    if (xy.length < 2) return seg.map((q) => ({ ...q }));
     let L = 0;
     const ds = xy.map((q, i) => (i ? (L += Math.hypot(q.x - xy[i - 1].x, q.y - xy[i - 1].y)) : 0));
     // 시작·끝 살리기: 양 끝 keep 길이는 그린 그대로, 그다음 keep 길이 동안 정리된 선으로 서서히 넘어간다
@@ -1916,16 +1968,13 @@ export class Editor {
       return u * u * (3 - 2 * u);
     };
     let j = 0;
-    const tmp = xy.map((q, i) => {
+    return xy.map((q, i) => {
       const t = L ? (ds[i] / L) * total : 0;
-      while (j < n - 2 && s.pts[j + 1].d < t) j++;
-      const a = s.pts[j], b = s.pts[j + 1], u = b.d > a.d ? Math.min(1, Math.max(0, (t - a.d) / (b.d - a.d))) : 0;
+      while (j < n - 2 && seg[j + 1].d - d0 < t) j++;
+      const a = seg[j], b = seg[j + 1], u = b.d > a.d ? Math.min(1, Math.max(0, (t - (a.d - d0)) / (b.d - a.d))) : 0;
       const k = wOf(t), ox = a.x + (b.x - a.x) * u, oy = a.y + (b.y - a.y) * u;
       return { x: ox + (q.x - ox) * k, y: oy + (q.y - oy) * k, w: a.w + (b.w - a.w) * u, p: a.p + (b.p - a.p) * u, d: 0 };
     });
-    let D = 0;
-    const pts: Pt[] = tmp.map((q, i) => { if (i) D += Math.hypot(q.x - tmp[i - 1].x, q.y - tmp[i - 1].y); q.d = D; return q; });
-    this.replacePts(s, pts);
   }
 
   private endStroke() {

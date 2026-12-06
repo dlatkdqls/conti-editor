@@ -1294,7 +1294,14 @@ function renderCurve() {
   $('optCurveFairV').textContent = String(editor.curveFair);
   $<HTMLInputElement>('optCurveKeep').value = String(editor.curveKeep);
   $('optCurveKeepV').textContent = String(editor.curveKeep);
+  $<HTMLInputElement>('optCurveCorner').value = String(editor.curveCorner);
+  $('optCurveCornerV').textContent = String(editor.curveCorner);
 }
+$<HTMLInputElement>('optCurveCorner').addEventListener('input', (e) => {
+  editor.curveCorner = +(e.target as HTMLInputElement).value;
+  localStorage.setItem('curveCorner', String(editor.curveCorner));
+  renderCurve();
+});
 $<HTMLInputElement>('optCurveKeep').addEventListener('input', (e) => {
   editor.curveKeep = +(e.target as HTMLInputElement).value;
   localStorage.setItem('curveKeep', String(editor.curveKeep));
