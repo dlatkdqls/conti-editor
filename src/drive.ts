@@ -372,6 +372,44 @@ export class DriveSync {
     }
   }
 
+  /**
+   * 펜 프리셋·펜 설정 같은 기기 설정 맞추기 (드라이브의 기기설정.settings 한 파일, 나중에 바꾼 쪽이 이긴다)
+   * 이 기기에서 처음 맞출 때는 드라이브 것을 받는다 (새 기기의 기본값으로 덮지 않게)
+   * @returns 드라이브 설정을 받아 이 기기에 넣었으면 true (새로고침해야 적용)
+   */
+  async syncSettings(keys: string[]): Promise<boolean> {
+    if (!this.ok || !navigator.onLine) return false;
+    const FILE = '기기설정.settings';
+    const snap = () => { const o: Record<string, string> = {}; for (const k of keys) { const v = localStorage.getItem(k); if (v !== null) o[k] = v; } return o; };
+    const sig = (o: Record<string, string>) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
+    const root = await this.dir(ROOT_NAME, 'root');
+    const meta = (await this.list(`name='${FILE}' and '${root}' in parents`))[0];
+    const mine = snap();
+    const lastSig = localStorage.getItem('syncSetSig');
+    const lastVer = localStorage.getItem('syncSetVer') || '';
+    const localChanged = lastSig !== null && sig(mine) !== lastSig;
+    if (meta && meta.version !== lastVer && !localChanged) {
+      // 받기
+      const j = await (await this.api(`${API}/files/${meta.id}?alt=media`)).json();
+      const got: Record<string, string> = j?.settings || {};
+      const changed = sig(got) !== sig(mine);
+      for (const k of keys) { if (k in got) localStorage.setItem(k, got[k]); else localStorage.removeItem(k); }
+      localStorage.setItem('syncSetSig', sig(snap()));
+      localStorage.setItem('syncSetVer', meta.version || '');
+      return changed;
+    }
+    if (!meta || localChanged || lastSig === null) {
+      // 올리기
+      const body = new Blob([JSON.stringify({ v: 1, savedAt: Date.now(), device: deviceName(), settings: mine })], { type: 'application/json' });
+      const ver = meta
+        ? (await (await this.api(`${UP}/files/${meta.id}?uploadType=media&fields=id,version`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body })).json()).version
+        : (await this.upload(FILE, root, body)).version;
+      localStorage.setItem('syncSetSig', sig(mine));
+      localStorage.setItem('syncSetVer', ver || '');
+    }
+    return false;
+  }
+
   /** 다른 기기 변경이 있는지만 가볍게 본다 */
   async peek(): Promise<boolean> {
     if (!this.ok || !navigator.onLine || this.running) return false;

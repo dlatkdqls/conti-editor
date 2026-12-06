@@ -4557,6 +4557,19 @@ interface PenPreset {
 }
 
 /* ================= ☁ 구글 드라이브 이어하기 ================= */
+// 기기를 바꿔도 따라가는 설정 (펜·프리셋·그리기 도움·타임라인 버릇). 폴더 경로·창 배치·연결 정보는 기기마다 따로
+const SYNC_SETTING_KEYS = ['penPresets', 'brush', 'brushSizes', 'sizes', 'color', 'palette', 'pressure', 'tip', 'smoothing', 'taperIn', 'taperOut',
+  'curveOn', 'curveK', 'curveFair', 'curveKeep', 'curveCorner', 'autoShape', 'shapeKind', 'mirror', 'mirrorAt', 'onion', 'guide',
+  'perspOn', 'perspN', 'perspRays', 'perspSnap', 'underDim', 'underAlpha', 'touchOff', 'fingerDraw', 'rotGesture',
+  'tlAutoNum', 'tlFollow', 'tlLoop', 'tlMagnet', 'tlRipple', 'syncAuto'];
+/** 설정 맞추기. 다른 기기 설정을 받았으면: 직접 누른 때는 새로고침해서 바로 적용, 자동일 때는 알려만 준다 */
+async function syncSettingsNow(byUser: boolean) {
+  try {
+    if (!(await sync.syncSettings(SYNC_SETTING_KEYS))) return;
+    if (byUser) { toast('☁ 다른 기기의 펜·설정을 받았습니다 — 적용하려고 다시 엽니다', 2000); await saveNowNoSync(); setTimeout(() => location.reload(), 1200); }
+    else toast('☁ 다른 기기의 펜·설정을 받았습니다 — 새로고침하면 적용됩니다', 5000);
+  } catch (e) { console.warn('설정 맞추기 실패', e); }
+}
 // 공개용 클라이언트 ID (비밀 아님 — 승인된 주소에서만 로그인 창이 열린다). 다른 ID를 쓰려면 대화창에서 바꾼다
 const DEFAULT_GCLIENT = '986506485797-5cgn1oq8epebvpgodsckmulspeo5mk3p.apps.googleusercontent.com';
 const gClient = () => localStorage.getItem('gClientId') || DEFAULT_GCLIENT;
@@ -4585,6 +4598,7 @@ async function syncNow(pull = true) {
     if (!sync.ok) await sync.connect();
     await saveNowNoSync();
     await sync.sync(pull);
+    await syncSettingsNow(true);
     if (sync.state.msg) toast('☁ ' + sync.state.msg, 2500);
   } catch (e) { toast('☁ ' + (e as Error).message, 5000); }
 }
@@ -4593,7 +4607,7 @@ let syncHold = false, syncT = 0;
 function afterSaveSync() {
   if (syncHold || localStorage.getItem('syncAuto') === '0' || !sync.ok) return;
   clearTimeout(syncT);
-  syncT = window.setTimeout(() => { sync.sync(Date.now() - lastInput > 30_000).catch(() => {}); }, 15_000);
+  syncT = window.setTimeout(() => { sync.sync(Date.now() - lastInput > 30_000).then(() => syncSettingsNow(false)).catch(() => {}); }, 15_000);
 }
 // 1분마다 다른 기기 변경 확인 · 30초 넘게 손대지 않았으면 받아 온다
 setInterval(async () => {
@@ -4649,6 +4663,7 @@ $('syList').addEventListener('click', async () => {
         box.innerHTML = '';
         dlgSync.close();
         toast(`☁ 드라이브에서 열었습니다: ${r.name}`);
+        await syncSettingsNow(true);
       });
       box.appendChild(b);
     }
