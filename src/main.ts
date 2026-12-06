@@ -1663,6 +1663,20 @@ function renderTimeline() {
       if ((e.target as HTMLElement).classList.contains('edge')) return;
       if (addKey(e)) { const key = 'c:' + c.id; if (msel.has(key)) msel.delete(key); else msel.add(key); paintSel(); return; }
       if (msel.size) { msel.clear(); paintSel(); }
+      // 미리보기 중이면 한 번 누르기는 고르기만: 미리보기·자막은 그대로, 재생 막대만 그 컷으로
+      if (tlp.shown) {
+        const { starts } = layoutCuts(project.cuts);
+        const s0 = starts[project.cuts.indexOf(c)] ?? 0;
+        if (!(tlp.t >= s0 - 1e-6 && tlp.t < s0 + durOf(c) - 1e-6)) tlSeek(s0);
+        selectCut(c.id);
+        return;
+      }
+      tlExit(false);
+      selectCut(c.id);
+    });
+    // 두 번 누르면 그 컷을 그리는 화면으로
+    b.addEventListener('dblclick', (e) => {
+      if ((e.target as HTMLElement).classList.contains('edge') || addKey(e)) return;
       tlExit(false);
       selectCut(c.id);
     });
