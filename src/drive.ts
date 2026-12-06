@@ -325,6 +325,53 @@ export class DriveSync {
     this.set({ busy: false, last, remoteNewer: false, msg: conflicts ? `${what} · 양쪽에서 고친 컷 ${conflicts}개는 둘 다 남겼습니다 (메모에 [다른 기기])` : what });
   }
 
+  /** 드라이브에 올라가 있는 프로젝트 목록 */
+  async listRemote(): Promise<{ name: string; modified: string }[]> {
+    if (!this.ok) throw new Error('먼저 구글 연결을 눌러 주세요');
+    const root = await this.dir(ROOT_NAME, 'root');
+    const out: { name: string; modified: string }[] = [];
+    let page = '';
+    do {
+      const q = `'${root}' in parents and name contains '.json' and trashed=false`;
+      const j = await (await this.api(`${API}/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(name,modifiedTime)&orderBy=modifiedTime desc&pageSize=200${page ? '&pageToken=' + page : ''}`)).json();
+      for (const f of j.files || []) if (f.name.endsWith('.json')) out.push({ name: f.name.slice(0, -5), modified: f.modifiedTime });
+      page = j.nextPageToken || '';
+    } while (page);
+    return out;
+  }
+
+  /** 드라이브의 프로젝트를 통째로 받아 온다 (이 기기의 지금 작업은 바꾸지 않고 프로젝트만 돌려준다) */
+  async openRemote(name: string): Promise<Project> {
+    if (!this.ok) throw new Error('먼저 구글 연결을 눌러 주세요');
+    this.set({ busy: true, msg: '받는 중…' });
+    try {
+      const root = await this.dir(ROOT_NAME, 'root');
+      const blobDir = await this.dir('blobs', root);
+      const meta = (await this.list(`name='${name.replace(/'/g, "\\'")}.json' and '${root}' in parents`))[0];
+      if (!meta) throw new Error('드라이브에 그 프로젝트가 없습니다');
+      const doc: Doc = await (await this.api(`${API}/files/${meta.id}?alt=media`)).json();
+      const need = new Set<string>();
+      JSON.stringify(doc.json, (_k, v) => { if (typeof v === 'string' && v.startsWith('h:')) need.add(v.slice(2)); return v; });
+      const have = new Map<string, Blob>();
+      const onDrive = need.size ? new Map((await this.list(`'${blobDir}' in parents`)).map((f) => [f.name, f.id])) : new Map<string, string>();
+      let n = 0;
+      for (const h of need) {
+        this.set({ msg: `받는 중… ${++n}/${need.size}` });
+        const fid = onDrive.get(h);
+        if (!fid) continue;
+        const b = await (await this.api(`${API}/files/${fid}?alt=media`)).blob();
+        have.set(h, new Blob([b], { type: doc.types[h] || b.type }));
+      }
+      const proj = deserialize(doc.json, (k) => (k.startsWith('h:') ? have.get(k.slice(2)) || null : null));
+      await kvSet('sync:base:' + name, { doc, ver: meta.version || '' });
+      this.done(0, '드라이브에서 열었습니다');
+      return proj;
+    } catch (e) {
+      this.set({ busy: false, msg: (e as Error).message });
+      throw e;
+    }
+  }
+
   /** 다른 기기 변경이 있는지만 가볍게 본다 */
   async peek(): Promise<boolean> {
     if (!this.ok || !navigator.onLine || this.running) return false;

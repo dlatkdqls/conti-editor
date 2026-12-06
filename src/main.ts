@@ -4621,5 +4621,36 @@ $('syConnect').addEventListener('click', async () => {
   try { await sync.connect(); toast('☁ 구글 드라이브에 연결했습니다'); await syncNow(true); } catch (e) { toast('☁ ' + (e as Error).message, 5000); }
 });
 $('syNow').addEventListener('click', () => void syncNow(true));
+$('syList').addEventListener('click', async () => {
+  const box = $('syRemote');
+  try {
+    if (!sync.ok) await sync.connect();
+    box.textContent = '목록 받는 중…';
+    const list = await sync.listRemote();
+    box.innerHTML = '';
+    if (!list.length) { box.textContent = '드라이브에 올라간 프로젝트가 없습니다. 다른 기기에서 먼저 "지금 맞추기"를 누르세요.'; return; }
+    for (const r of list) {
+      const b = document.createElement('button');
+      b.textContent = `${r.name}  ·  ${new Date(r.modified).toLocaleString()}${r.name === project.name ? '  (지금 연 것)' : ''}`;
+      b.addEventListener('click', async () => {
+        if (r.name === project.name) { void syncNow(true); return; }
+        if (!(await confirmLeave())) return;
+        await guard('드라이브에서 여는 중…', async () => {
+          const p = await sync.openRemote(r.name);
+          await st.clearAutosave();
+          await setProject(p);
+          for (const c of project.cuts) if (!c.thumbUrl) await makeThumb(c);
+          renderCuts();
+          await saveNowNoSync();
+          await markSaved();
+        });
+        box.innerHTML = '';
+        dlgSync.close();
+        toast(`☁ 드라이브에서 열었습니다: ${r.name}`);
+      });
+      box.appendChild(b);
+    }
+  } catch (e) { box.textContent = ''; toast('☁ ' + (e as Error).message, 5000); }
+});
 $('syOff').addEventListener('click', () => { sync.disconnect(); });
 renderSync();
