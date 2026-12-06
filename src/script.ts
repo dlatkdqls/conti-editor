@@ -4,16 +4,16 @@ import { pad } from './model';
 export interface ScriptLine {
   no: string; // C007
   sub: number; // 007-2 → 2 (없으면 0)
-  speaker: string; // 오리
+  speaker: string; // 토끼
   direction: string; // 궁금해서 작게…
   text: string;
 }
 
 /**
  * 대사집 형식:
- *   컷 007-1  |  00:21.00  |  오리 · 궁금해서 작게
- *   딩동? 무슨 소리지?
- * 한 줄짜리도 읽는다: "C007 오리: 딩동?" / "컷 007-2 오리: 딩동?"
+ *   컷 007-1  |  00:21.00  |  토끼 · 궁금해서 작게
+ *   안녕? 무슨 소리지?
+ * 한 줄짜리도 읽는다: "C007 토끼: 안녕?" / "컷 007-2 토끼: 안녕?"
  */
 export function parseScript(text: string): ScriptLine[] {
   const out: ScriptLine[] = [];
@@ -27,11 +27,11 @@ export function parseScript(text: string): ScriptLine[] {
     if (m) {
       flush();
       const rest = m[3].trim();
-      // "| 00:21.00 | 오리 · 지시" 같은 머리줄
+      // "| 00:21.00 | 토끼 · 지시" 같은 머리줄
       const parts = rest.split('|').map((x) => x.trim()).filter((x) => x && !/^\d{1,2}:\d{2}(?:[.:]\d+)?$/.test(x));
       let info = parts.join(' ');
       let text = '';
-      // 한 줄짜리: "오리: 대사"
+      // 한 줄짜리: "토끼: 대사"
       const one = /^([^:：·|]{1,20})\s*[:：]\s*(.+)$/.exec(info);
       if (one && !rest.includes('|')) { info = one[1]; text = one[2]; }
       const [speaker, ...dir] = info.split(/\s*·\s*/);

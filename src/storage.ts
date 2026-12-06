@@ -58,6 +58,7 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     blobs.push({ key, blob: b });
     return key;
   };
+  const tkKey = new Map<Blob, string>(); // 판 영상과 화면에 깐 클립은 같은 파일 — 한 번만 넣는다
   const cuts = p.cuts.map((c) => ({
     id: c.id, no: c.no, w: c.w, h: c.h,
     base: ref(c.id + '.base', c.base), baseName: c.baseName,
@@ -67,6 +68,7 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
     memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified, persp: c.persp || null,
     cam: c.cam || null, tin: c.tin || null, tout: c.tout || null, status: c.status || '', retakes: c.retakes || [],
+    takes: (c.takes || []).map((t) => { tkKey.set(t.blob, 'take.' + t.id); return { ...t, blob: ref('take.' + t.id, t.blob) }; }), take: c.take || '', takeOk: !!c.takeOk,
     layers: c.layers.map((l) =>
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.layer', l.blob) }
@@ -81,7 +83,8 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
       bgm: ref('project.bgm', p.bgm), bgmName: p.bgmName, bgmVol: p.bgmVol, mute: p.mute, atracks: p.atracks,
       clips: (p.clips || []).map((k) => ({ id: k.id, blob: ref('clip.' + k.id, k.blob), name: k.name, start: k.start, track: k.track, offset: k.offset, len: k.len, vol: k.vol })),
       vtracks: p.vtracks, tnames: p.tnames || {},
-      vclips: (p.vclips || []).map((k) => ({ ...k, blob: ref('vclip.' + k.id, k.blob) })),
+      chars: (p.chars || []).map((x) => ({ id: x.id, name: x.name, blob: ref('char.' + x.id, x.blob) })),
+      vclips: (p.vclips || []).map((k) => ({ ...k, blob: ref(tkKey.get(k.blob) || 'vclip.' + k.id, k.blob) })),
       cuts,
     },
     blobs,
@@ -89,7 +92,10 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
+function deserialize(j: any, getBlob0: (key: string) => Blob | null): Project {
+  // 같은 키는 같은 Blob (판 영상과 화면에 깐 클립이 한 파일을 함께 쓴다)
+  const bc = new Map<string, Blob | null>();
+  const getBlob = (k: string) => { if (!bc.has(k)) bc.set(k, getBlob0(k)); return bc.get(k)!; };
   if (!j || j.format !== 'ddsb') throw new Error('콘티 편집기 프로젝트 파일이 아닙니다');
   const cuts: Cut[] = (j.cuts || []).map((c: any) => {
     const layers: Layer[] = (c.layers || []).map((l: any) =>
@@ -115,6 +121,8 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
       tout: c.tout && c.tout.k ? c.tout : null,
       status: ['draft', 'fix', 'ok'].includes(c.status) ? c.status : '',
       retakes: Array.isArray(c.retakes) ? c.retakes : [],
+      takes: (Array.isArray(c.takes) ? c.takes : []).map((t: any) => ({ ...t, blob: t.blob ? getBlob(t.blob) : null })).filter((t: any) => t.blob),
+      take: c.take || '', takeOk: !!c.takeOk,
       tag: c.no,
     } as Cut;
   });
@@ -127,6 +135,7 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
     vclips: (j.vclips || []).map((k: any) => ({ ...k, blob: k.blob ? getBlob(k.blob) : null })).filter((k: any) => k.blob),
     vtracks: Math.max(1, j.vtracks || 1),
     tnames: j.tnames && typeof j.tnames === 'object' ? j.tnames : {},
+    chars: (Array.isArray(j.chars) ? j.chars : []).map((x: any) => ({ ...x, blob: x.blob ? getBlob(x.blob) : null })).filter((x: any) => x.blob),
   };
   relabel(p);
   return p;
@@ -160,9 +169,11 @@ export async function loadAutosave(): Promise<Project | null> {
   if (j.bgm) keys.push(j.bgm);
   for (const k of j.clips || []) if (k.blob) keys.push(k.blob);
   for (const k of j.vclips || []) if (k.blob) keys.push(k.blob);
+  for (const k of j.chars || []) if (k.blob) keys.push(k.blob);
   for (const c of j.cuts || []) {
     for (const k of [c.base, c.ref, c.thumb, c.sound]) if (k) keys.push(k);
     for (const l of c.layers || []) if (l.blob) keys.push(l.blob);
+    for (const t of c.takes || []) if (t.blob) keys.push(t.blob);
   }
   for (const k of keys) {
     const b = await kvGet<Blob>('blob:' + k);

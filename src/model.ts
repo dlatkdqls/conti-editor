@@ -125,7 +125,18 @@ export interface Cut {
   tag: string;
   /** 받은 리테이크 기록 (회차마다 하나) */
   retakes?: RetakeRec[];
+  /** AI로 생성한 영상 판(테이크)들. 샷의 첫 패널에만 둔다 */
+  takes?: Take[];
+  /** 화면에 깔아 둔 판 id */
+  take?: string;
+  /** 이 판으로 확정했는지 */
+  takeOk?: boolean;
 }
+
+/** 생성 영상 한 판: up = 업스케일한 파일로 바꿔 끼움 */
+export interface Take { id: string; no: number; blob: Blob; name: string; date: string; dur: number; w: number; h: number; up?: boolean; src?: string }
+/** 캐릭터 기준 그림 (AI 영상 묶음에 함께 넣는다) */
+export interface CharRef { id: string; name: string; blob: Blob }
 
 /** 리테이크 한 회차: r = 회차, marked = 그림에 표시가 있었는지, notes = 옮긴 댓글 */
 export interface RetakeRec { r: number; date: string; file: string; marked: boolean; notes: string[] }
@@ -255,12 +266,15 @@ export interface Project {
   atracks: number; // 사운드 클립 트랙 수
   vclips: VideoClip[]; // 컷 그림 위에 겹치는 동영상
   vtracks: number; // 영상 트랙 수 (번호가 클수록 위에 겹친다)
+  chars?: CharRef[]; // 캐릭터 기준 그림
 }
 
 /** 영상 클립: 화면 안 위치는 가운데(x,y)와 폭(w) 비율(0~1), 높이는 영상 비율대로 */
 export interface VideoClip {
   id: string; blob: Blob; name: string; start: number; track: number; offset: number; len: number;
   x: number; y: number; w: number; opacity: number; audio: boolean; vol: number;
+  /** 생성 영상 판을 깐 클립이면 그 샷 첫 패널 id */
+  cut?: string;
 }
 
 /** 사운드 클립: start초에 시작, 파일의 offset초부터 len초만큼 */

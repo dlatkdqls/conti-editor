@@ -305,7 +305,7 @@ export function camEnglish(c: Cut): string {
 }
 
 /** 카메라가 보는 부분만 잘라 컷 크기로 */
-async function camCrop(c: Cut, k: number, bg: Bg): Promise<HTMLCanvasElement> {
+export async function camCrop(c: Cut, k: number, bg: Bg): Promise<HTMLCanvasElement> {
   const full = await compositeCut(c, 0, bg);
   const r = camAt(c, k);
   const out = document.createElement('canvas');
@@ -325,7 +325,11 @@ export async function exportAiPack(p: Project, cuts: Cut[], fps: number, progres
   const name = baseName(p);
   const out: File[] = [];
   const txt: string[] = [`[${name}] AI 영상용 컷 묶음 (${cuts.length}컷, ${fps}fps)`, '프롬프트는 초안입니다. 동작·메모(한국어)는 영어로 다듬어 붙이세요.', ''];
-  const rows = [['순번', '샷', '시작 그림', '끝 그림', '길이(초)', '프레임 수', '카메라(EN)', '카메라', '프롬프트 초안(EN)', '대사', '동작·메모'].map(csvCell).join(',')];
+  const rows = [['순번', '샷', '시작 그림', '끝 그림', '길이(초)', '프레임 수', '카메라(EN)', '카메라', '프롬프트 초안(EN)', '대사', '동작·메모', '캐릭터 기준 그림'].map(csvCell).join(',')];
+  // 캐릭터 기준 그림: 한 번씩만 담고, 대사·메모에 이름이 나오는 컷에 적는다
+  const chars = (p.chars || []).map((x) => ({ ...x, file: `${name}_캐릭터_${x.name.replace(/[\\/:*?"<>|]/g, '_')}.${(x.blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}` }));
+  for (const x of chars) out.push(new File([x.blob], x.file, { type: x.blob.type || 'image/png' }));
+  if (chars.length) txt.splice(2, 0, `캐릭터 기준 그림: ${chars.map((x) => `${x.name} = ${x.file}`).join(', ')}`, '');
   for (let i = 0; i < cuts.length; i++) {
     progress(i);
     const c = cuts[i];
@@ -342,17 +346,21 @@ export async function exportAiPack(p: Project, cuts: Cut[], fps: number, progres
     const dur = Math.round(c.duration * 100) / 100;
     const cam = camEnglish(c);
     const memo = c.memo.split('\n').filter((l) => l.trim() && !/^\[R\d+\]/.test(l)).join(' / ');
-    const prompt = `2D hand-drawn picture-book animation for young children. Keep the characters, colors and composition of the input image. ${cam[0].toUpperCase() + cam.slice(1)}.${moving ? ' End on the end frame.' : ''} About ${dur} seconds.`;
+    const hay = `${c.dialogue}
+${c.memo}`.toLowerCase();
+    const who = chars.filter((x) => x.name.trim() && hay.includes(x.name.trim().toLowerCase()));
+    const prompt = `2D hand-drawn picture-book animation for young children. Keep the characters, colors and composition of the input image. ${cam[0].toUpperCase() + cam.slice(1)}.${moving ? ' End on the end frame.' : ''} About ${dur} seconds.${who.length ? ` Keep the character design consistent with the reference image${who.length > 1 ? 's' : ''} (${who.map((x) => x.file).join(', ')}).` : ''}`;
     txt.push(`■ ${tag}  (${dur}초 · ${Math.round(c.duration * fps)}f)`);
     txt.push(`시작 그림: ${fa}`);
     if (fb) txt.push(`끝 그림: ${fb}`);
     txt.push(`카메라: ${c.cam ? camMoveShort(c.cam.move) || '직접' : '고정'} / ${cam}`);
     if (transText(c)) txt.push(`전환: ${transText(c)}`);
     txt.push(`prompt: ${prompt}`);
+    if (who.length) txt.push(`캐릭터 기준 그림: ${who.map((x) => x.file).join(', ')}`);
     if (memo) txt.push(`동작·메모: ${memo}`);
     if (c.dialogue.trim()) txt.push(`대사: ${c.dialogue.trim().replace(/\n/g, ' / ')}`);
     txt.push('');
-    rows.push([i + 1, tag, fa, fb, dur.toFixed(2), Math.round(c.duration * fps), cam, c.cam ? CAM_MOVES[c.cam.move || 'custom'] : '고정', prompt, c.dialogue.trim(), memo].map(csvCell).join(','));
+    rows.push([i + 1, tag, fa, fb, dur.toFixed(2), Math.round(c.duration * fps), cam, c.cam ? CAM_MOVES[c.cam.move || 'custom'] : '고정', prompt, c.dialogue.trim(), memo, who.map((x) => x.file).join(' ')].map(csvCell).join(','));
   }
   out.push(new File([txt.join('\r\n')], `${name}_AI프롬프트.txt`, { type: 'text/plain' }));
   out.push(new File(['﻿' + rows.join('\r\n') + '\r\n'], `${name}_AI프롬프트.csv`, { type: 'text/csv' }));

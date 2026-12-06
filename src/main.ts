@@ -1,5 +1,5 @@
 import './style.css';
-import { cutOrder, newBlankProject, newCut, newProject, nextCutNo, relabel, shotOf, STATUS_LABEL, uid, verTag, camPreset, camTimes, CAM_MOVES, transText, type Cam, type CamMove, type Cut, type CutStatus, type Project, type Trans, type AudioClip, type VideoClip, type ImageLayer, type Layer } from './model';
+import { cutOrder, newBlankProject, newCut, newProject, nextCutNo, relabel, shotOf, STATUS_LABEL, uid, verTag, camPreset, camTimes, CAM_MOVES, transText, type Cam, type CamMove, type Cut, type CutStatus, type Project, type Trans, type AudioClip, type VideoClip, type ImageLayer, type Layer, type Take } from './model';
 import { Editor, type Tool, type ViewMode, type ShapeKind, type MirrorMode } from './editor';
 import * as st from './storage';
 import { guessProjectName, pickLatest } from './importer';
@@ -114,7 +114,7 @@ async function confirmLeave(): Promise<boolean> {
 }
 
 /* ================= 컷 단위 되돌리기 (추가·삭제·순서·시간·사운드·상태·카메라·음악) ================= */
-interface CutMeta { no: string; duration: number; sound: Blob | null; soundName: string; status: CutStatus; cam: Cam | null; modified: boolean; tin: Trans | null; tout: Trans | null }
+interface CutMeta { takes?: Take[]; take?: string; takeOk?: boolean; no: string; duration: number; sound: Blob | null; soundName: string; status: CutStatus; cam: Cam | null; modified: boolean; tin: Trans | null; tout: Trans | null }
 interface PSnap { tnames: Record<string, string>; mute: string; texts?: Map<Cut, { d: string; m: string }>; cuts: Cut[]; meta: Map<Cut, CutMeta>; cur: string; bgm: Blob | null; bgmName: string; bgmVol: number; clips: AudioClip[]; atracks: number; vclips: VideoClip[]; vtracks: number }
 type PEntry = { at: number; label: string; before: PSnap; after: PSnap };
 let pUndo: PEntry[] = [];
@@ -123,7 +123,7 @@ const cloneCam = (c: Cam | null): Cam | null => (c ? JSON.parse(JSON.stringify(c
 /** texts = 대사·메모도 함께 (대본 채우기처럼 한꺼번에 바꿀 때만) */
 function psnap(texts = false): PSnap {
   const meta = new Map<Cut, CutMeta>();
-  for (const c of project.cuts) meta.set(c, { no: c.no, duration: c.duration, sound: c.sound, soundName: c.soundName, status: c.status, cam: cloneCam(c.cam), modified: c.modified, tin: c.tin ? { ...c.tin } : null, tout: c.tout ? { ...c.tout } : null });
+  for (const c of project.cuts) meta.set(c, { takes: c.takes?.slice(), take: c.take, takeOk: c.takeOk, no: c.no, duration: c.duration, sound: c.sound, soundName: c.soundName, status: c.status, cam: cloneCam(c.cam), modified: c.modified, tin: c.tin ? { ...c.tin } : null, tout: c.tout ? { ...c.tout } : null });
   return { tnames: { ...(project.tnames || {}) }, mute: JSON.stringify(project.mute || {}), texts: texts ? new Map(project.cuts.map((c) => [c, { d: c.dialogue, m: c.memo }])) : undefined, cuts: project.cuts.slice(), meta, cur: project.currentCutId, bgm: project.bgm, bgmName: project.bgmName, bgmVol: project.bgmVol, clips: (project.clips || []).map((k) => ({ ...k })), atracks: project.atracks || 2, vclips: (project.vclips || []).map((k) => ({ ...k })), vtracks: project.vtracks || 1 };
 }
 function precord(before: PSnap, label: string) {
@@ -267,7 +267,7 @@ function renderCuts() {
   relabel(project);
   cutsEl.innerHTML = '';
   const f = cutFilter.value;
-  const pass = (c: Cut) => f === 'all' || c.status === f || c.id === project.currentCutId;
+  const pass = (c: Cut) => f === 'all' || (f.startsWith('tk') ? takeState(c) === +f[2] : c.status === f) || c.id === project.currentCutId;
   let i = 0;
   while (i < project.cuts.length) {
     const shot = shotOf(project, project.cuts[i]);
@@ -286,6 +286,8 @@ function renderCuts() {
     if (!col) for (const c of vis) cutsEl.appendChild(cutEl(c, true));
   }
   $('empty').hidden = project.cuts.length > 0;
+  syncTakes();
+  renderTakeSum();
   renderCutMeta();
   renderTimeline();
 }
@@ -304,6 +306,7 @@ function cutEl(c: Cut, panel = false): HTMLElement {
   if (c.cam) d.querySelector('.meta')!.insertAdjacentHTML('beforeend', '<span class="snd" title="카메라 이동 있음">🎥</span>');
   if (c.ref) d.insertAdjacentHTML('beforeend', '<span class="ref">비교</span>');
   if (c.sound) d.querySelector('.meta')!.insertAdjacentHTML('beforeend', '<span class="snd" title="사운드 있음">🔊</span>');
+  if (c.takes?.length) d.insertAdjacentHTML('beforeend', `<span class="tk${c.takeOk ? ' ok' : ''}" title="생성 영상 ${c.takes.length}판${c.takeOk ? ' · 확정' : ' · 고르는 중'}">🎬${c.takes.length}${c.takeOk ? '✓' : ''}</span>`);
   d.addEventListener('click', () => selectCut(c.id));
   setupDrag(d.querySelector('.handle') as HTMLElement, c);
   return d;
@@ -505,6 +508,7 @@ const cutDia = $<HTMLTextAreaElement>('cutDialogue'), cutMemo = $<HTMLTextAreaEl
 const cutMod = $<HTMLInputElement>('cutModified');
 function fillCutInfo() {
   const c = current();
+  renderTakes();
   for (const el of [cutNo, cutDur, cutDia, cutMemo, cutMod]) el.disabled = !c;
   cutNo.value = c?.no || '';
   cutDur.value = c ? String(round3(c.duration)) : '';
@@ -1540,6 +1544,7 @@ function renderTimeline() {
 }
 /** 위치·폭·글자만 다시 맞춘다 (끌기 중에도 가볍게) */
 function layoutTimeline() {
+  syncTakes();
   if (tl.hidden) return;
   const fps = fpsOf();
   let x = 0;
@@ -2700,8 +2705,7 @@ $('impFolder').addEventListener('click', async () => {
   const dir = await st.pickDir('conti-import', 'read');
   if (!dir) return;
   dlgImport.close();
-  if (!(await startFreshIfAsked())) return;
-  await guard('폴더 읽는 중…', async () => importFiles(await st.readDirFiles(dir), impTarget()));
+  await importMixed(await st.readDirFiles(dir));
 });
 $('impFiles').addEventListener('click', () => $('fileImages').click());
 $<HTMLInputElement>('fileImages').addEventListener('change', async (e) => {
@@ -2710,12 +2714,22 @@ $<HTMLInputElement>('fileImages').addEventListener('change', async (e) => {
   inp.value = '';
   if (!files.length) return;
   dlgImport.close();
-  const pdfs = files.filter(isPdf), imgs = files.filter((f) => !isPdf(f));
-  if (pdfs.length) await importRetake(pdfs);
-  if (!imgs.length) return;
-  if (!(await startFreshIfAsked())) return;
-  await guard('이미지 불러오는 중…', () => importFiles(imgs, impTarget()));
+  await importMixed(files);
 });
+const isAud = (f: File) => f.type.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(f.name);
+const isVid = (f: File) => f.type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(f.name);
+/** 그림·PDF·음성·생성 영상을 섞어 골라도 종류별로 나눠 넣는다 (그림 → 음성 → 영상 순서) */
+async function importMixed(files: File[]) {
+  const pdfs = files.filter(isPdf), auds = files.filter(isAud), vids = files.filter(isVid);
+  const imgs = files.filter((f) => !isPdf(f) && !isAud(f) && !isVid(f) && (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name)));
+  if (imgs.length) {
+    if (!(await startFreshIfAsked())) return;
+    await guard('이미지 불러오는 중…', () => importFiles(imgs, impTarget()));
+  }
+  if (pdfs.length) await importRetake(pdfs);
+  if (auds.length) await guard('음성 읽는 중…', () => importVoices(auds));
+  if (vids.length) await guard('영상 읽는 중…', () => importTakes(vids));
+}
 $('impRetake').addEventListener('click', () => $('fileRetake').click());
 $<HTMLInputElement>('fileRetake').addEventListener('change', async (e) => {
   const inp = e.target as HTMLInputElement;
@@ -3009,7 +3023,8 @@ function vidKey() { return [vidSize().join('x'), $<HTMLSelectElement>('vidMode')
 function renderVidOpts() {
   const mp4 = radio('expFmt') === 'mp4';
   $('vidOpts').hidden = !mp4;
-  $('expNotesWrap').hidden = mp4 || ['report', 'aipack', 'ddsb', 'pdftable'].includes(radio('expFmt'));
+  $('expNotesWrap').hidden = mp4 || ['report', 'aipack', 'ddsb', 'pdftable', 'resolve'].includes(radio('expFmt'));
+  $('resolveOpts').hidden = radio('expFmt') !== 'resolve';
   $('vidCustom').hidden = $<HTMLSelectElement>('vidSize').value !== 'custom';
   if (!mp4) return;
   const cuts = scopeCuts();
@@ -3025,10 +3040,12 @@ function renderVidOpts() {
     : '이 브라우저는 영상 만들기를 지원하지 않습니다. 크롬 최신판을 써 주세요.';
 }
 document.querySelectorAll('#dlgExport input, #dlgExport select').forEach((i) => i.addEventListener('change', renderVidOpts));
-function expKey() { return [radio('expScope'), radio('expFmt'), $<HTMLInputElement>('expNotes').checked, project.version, exportBg(), vidKey()].join('|'); }
+$<HTMLInputElement>('resolveDir').value = localStorage.getItem('resolveDir') || '';
+function expKey() { return [$<HTMLInputElement>('resolveDir').value, radio('expScope'), radio('expFmt'), $<HTMLInputElement>('expNotes').checked, project.version, exportBg(), vidKey()].join('|'); }
 document.querySelectorAll('#dlgExport input').forEach((i) => i.addEventListener('change', () => { prepared = null; $('expStatus').textContent = ''; }));
 
 async function buildExport(): Promise<File[] | null> {
+  syncTakes();
   const cuts = scopeCuts();
   const fmt = radio('expFmt');
   const notes = $<HTMLInputElement>('expNotes').checked;
@@ -3074,6 +3091,12 @@ async function buildExport(): Promise<File[] | null> {
   if (fmt === 'png') return exportPngs(project, cuts, notes, prog, exportBg());
   if (fmt === 'report') return [await exportRetakeReport(project, cuts, prog, exportBg())];
   if (fmt === 'aipack') return exportAiPack(project, cuts, fpsOf(), prog, exportBg());
+  if (fmt === 'resolve') {
+    const dir = $<HTMLInputElement>('resolveDir').value.trim();
+    localStorage.setItem('resolveDir', dir);
+    const { exportResolve } = await import('./resolve');
+    return exportResolve(project, { fps: fpsOf(), bg: exportBg(), dir, progress: (m) => busy(true, m), dur: async (b, k) => clipDur.get(b) || (k === 'v' ? (await videoInfo(b)).dur : await audioDuration(b)) });
+  }
   if (fmt === 'pdftable') return [await exportPdfTable(project, cuts, prog, exportBg())];
   return [await exportPdf(project, cuts, fmt === 'pdf6' ? 6 : 1, notes, prog, exportBg())];
 }
@@ -3571,6 +3594,251 @@ async function importVoices(files: File[]) {
   fillCutInfo();
   scheduleSave();
   toast(`🎙 ${cutsDone}컷에 음성을 넣었습니다` + (later.length ? ` · 같은 컷의 다음 줄 ${later.length}개는 사운드 트랙에` : '') + (longer ? ` · 늘린 컷 ${longer}개` : '') + (skipped ? ` · 사운드가 이미 있어 건너뜀 ${skipped}` : '') + (missing.length ? ` · 작업에 없는 컷 ${missing.length}개` : '') + (unknown.length ? ` · 번호를 못 읽은 파일 ${unknown.length}개` : '') + (bad ? ` · 못 읽은 파일 ${bad}개` : ''), 7000);
+}
+
+/* ================= 생성 영상 판(테이크): 파일 이름의 컷 번호로 넣고, 컷마다 한 판을 골라 깐다 ================= */
+const UP_TEST = /(?:^|[\s._-])(?:up|upscaled?|업스케일|x[24]|[24]x|1080p?|2160p?|4k)(?=$|[\s._-])/i;
+const UP_STRIP = /[\s._-]*(?:up|upscaled?|업스케일|x[24]|[24]x|1080p?|2160p?|4k)(?=$|[\s._-])/gi;
+const stem = (n: string) => n.replace(/\.[^.]+$/, '');
+const takeBase = (n: string) => stem(n).replace(UP_STRIP, '').toLowerCase();
+const isUpName = (n: string) => UP_TEST.test(stem(n));
+/** 판을 가진 컷 (샷 안에서 판이 있는 패널, 없으면 첫 패널) */
+function takeHead(c: Cut): Cut {
+  const sh = shotOf(project, c);
+  return sh.find((x) => x.takes?.length) || sh[0];
+}
+/** 0 = 영상 없음, 1 = 고르는 중, 2 = 확정 */
+function takeState(c: Cut): number {
+  const h = takeHead(c);
+  return !h.takes?.length ? 0 : h.takeOk ? 2 : 1;
+}
+/** 판 컷이 차지하는 시간 (그 패널부터 샷 끝까지) */
+function takeSpan(h: Cut): { st: number; dur: number } {
+  const { starts } = layoutCuts(project.cuts);
+  const sh = shotOf(project, h);
+  const i = project.cuts.indexOf(h);
+  return { st: starts[i] ?? 0, dur: sh.slice(sh.indexOf(h)).reduce((a, x) => a + durOf(x), 0) };
+}
+/** 깔린 판 클립을 컷 자리에 붙인다 (컷을 옮기거나 길이를 바꿔도 따라온다) */
+function syncTakes() {
+  const vc = project.vclips || [];
+  if (!vc.some((k) => k.cut)) return;
+  for (const k of vc) {
+    if (!k.cut) continue;
+    const h = project.cuts.find((c) => c.id === k.cut);
+    if (!h) continue;
+    const t = h.takes?.find((x) => x.id === h.take);
+    const { st, dur } = takeSpan(h);
+    k.start = round3(st);
+    k.len = round3(Math.max(0.04, Math.min(dur, (t?.dur ?? k.len + k.offset) - k.offset)));
+  }
+}
+/** 판 클립을 놓을 영상 트랙: 판 클립이 있는 트랙 중 비어 있는 곳, 없으면 빈 트랙 */
+function takeTrack(a: number, b: number, self?: VideoClip): number {
+  const free = (tr: number) => !project.vclips.some((k) => k !== self && k.track === tr && k.start < b - 1e-6 && k.start + k.len > a + 1e-6);
+  const used = [...new Set(project.vclips.filter((k) => k.cut).map((k) => k.track))].sort((x, y) => x - y);
+  for (const tr of used) if (free(tr)) return tr;
+  const tr = freeTrack('v', a, b);
+  project.tnames = { ...(project.tnames || {}) };
+  if (!project.tnames['v' + tr]) project.tnames['v' + tr] = '🎬 생성 영상';
+  return tr;
+}
+/** h 컷에 판 t를 깐다 (null이면 걷어내고 콘티 그림으로) */
+function placeTake(h: Cut, t: Take | null) {
+  const old = project.vclips.find((k) => k.cut === h.id);
+  if (!t) { if (old) project.vclips = project.vclips.filter((k) => k !== old); h.take = ''; h.takeOk = false; return; }
+  const { st, dur } = takeSpan(h);
+  const len = round3(Math.max(0.04, Math.min(t.dur, dur)));
+  clipDur.set(t.blob, t.dur);
+  if (old) {
+    const k = { ...old, blob: t.blob, name: t.name, start: round3(st), offset: 0, len };
+    project.vclips = project.vclips.map((x) => (x === old ? k : x));
+  } else {
+    const k: VideoClip = { id: uid(), blob: t.blob, name: t.name, start: round3(st), track: 0, offset: 0, len, x: 0.5, y: 0.5, w: 1, opacity: 1, audio: false, vol: 1, cut: h.id };
+    k.track = takeTrack(st, st + len, k);
+    project.vclips = [...project.vclips, k];
+  }
+  if (h.take !== t.id) h.takeOk = false;
+  h.take = t.id;
+}
+/** 샷 길이를 영상 길이에 맞춘다 (마지막 패널을 늘이거나 줄인다) */
+function fitShotTo(h: Cut, sec: number) {
+  const fps = fpsOf();
+  const sh = shotOf(project, h);
+  const rest = sh.slice(sh.indexOf(h));
+  const last = rest[rest.length - 1];
+  const others = rest.slice(0, -1).reduce((a, x) => a + durOf(x), 0);
+  const want = Math.round(sec * fps) / fps - others;
+  if (want >= 1 / fps) last.duration = round3(want);
+}
+
+const dlgTake = $<HTMLDialogElement>('dlgTake');
+$('mnTake').addEventListener('click', () => { dlgMenu.close(); takeForce = null; dlgTake.showModal(); });
+$('tkClose').addEventListener('click', () => dlgTake.close());
+$('tkPick').addEventListener('click', () => $('fileTake').click());
+let takeForce: Cut | null = null; // 오른쪽 칸에서 넣을 때: 이름과 상관없이 지금 샷에
+$<HTMLInputElement>('fileTake').addEventListener('change', async (e) => {
+  const inp = e.target as HTMLInputElement;
+  const files = [...(inp.files || [])];
+  inp.value = '';
+  if (!files.length) return;
+  dlgTake.close();
+  await guard('영상 읽는 중…', () => importTakes(files, takeForce));
+  takeForce = null;
+});
+async function importTakes(files: File[], force: Cut | null = null) {
+  if (!project.cuts.length) { toast('먼저 콘티 작업을 열어 주세요. 생성 영상은 컷 번호로 찾아 넣습니다.', 4000); return; }
+  const fit = $<HTMLInputElement>('tkFit').checked, show = $<HTMLInputElement>('tkShow').checked;
+  const b = psnap();
+  const own = capOwners();
+  const unknown: string[] = [], missing = new Set<string>();
+  let added = 0, ups = 0, bad = 0;
+  const show1 = new Map<Cut, Take>(); // 깔 판
+  const date = new Date().toLocaleDateString('sv-SE');
+  const sorted = files.slice().sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }));
+  let i = 0;
+  for (const f of sorted) {
+    busy(true, `영상 읽는 중… ${++i}/${sorted.length}`);
+    let h: Cut | null = force ? takeHead(force) : null;
+    if (!h) {
+      const v = voiceNo(f.name);
+      if (!v) { unknown.push(f.name); continue; }
+      const c = project.cuts.find((x) => x.no === v.no);
+      if (!c) { missing.add(v.no); continue; }
+      h = takeHead(c);
+    }
+    const blob = new Blob([await f.arrayBuffer()], { type: f.type || 'video/mp4' });
+    const info = await videoInfo(blob);
+    if (!info.dur || !info.w) { bad++; continue; }
+    const list = h.takes || [];
+    const up = isUpName(f.name);
+    // 업스케일 본(이름에 up·4k·x2 …)이나 같은 이름 파일은 그 판을 바꿔 끼운다
+    const same = list.find((x) => x.name === f.name) || (up ? list.find((x) => takeBase(x.src || x.name) === takeBase(f.name)) : undefined);
+    if (same) {
+      const nt: Take = { ...same, blob, name: f.name, dur: info.dur, w: info.w, h: info.h, date, up: up || same.up, src: same.src || (up ? same.name : undefined) };
+      h.takes = list.map((x) => (x === same ? nt : x));
+      if (h.take === same.id) show1.set(h, nt);
+      ups++;
+    } else {
+      const nt: Take = { id: uid(), no: 1 + Math.max(0, ...list.map((x) => x.no)), blob, name: f.name, date, dur: info.dur, w: info.w, h: info.h, up: up || undefined };
+      h.takes = [...list, nt];
+      if (show || !h.take) show1.set(h, nt);
+      added++;
+    }
+    h.modified = true;
+  }
+  if (!added && !ups) {
+    toast('넣은 영상이 없습니다' + (missing.size ? ` · 작업에 없는 컷: ${[...missing].slice(0, 6).join(', ')}` : '') + (unknown.length ? ` · 컷 번호를 못 읽은 파일 ${unknown.length}개 (C007_v1.mp4처럼)` : '') + (bad ? ` · 열 수 없는 영상 ${bad}개 (mp4 H.264 추천)` : ''), 6000);
+    return;
+  }
+  let fitted = 0;
+  if (fit) for (const [h, t] of show1) { const before = takeSpan(h).dur; fitShotTo(h, t.dur); if (Math.abs(takeSpan(h).dur - before) > 1e-6) fitted++; }
+  relayClips(own);
+  for (const [h, t] of show1) placeTake(h, t);
+  precord(b, '생성 영상 넣기');
+  audioKey = '';
+  stopPreview();
+  renderCuts();
+  layoutTimeline();
+  fillCutInfo();
+  scheduleSave();
+  toast((added ? `🎬 생성 영상 ${added}판을 넣었습니다` : '🎬 새 판은 없습니다') + (ups ? ` · 바꿔 끼운 판(업스케일 등) ${ups}개` : '') + (fitted ? ` · 길이를 맞춘 컷 ${fitted}개` : '') + (missing.size ? ` · 작업에 없는 컷 ${missing.size}개` : '') + (unknown.length ? ` · 번호를 못 읽은 파일 ${unknown.length}개` : '') + (bad ? ` · 열 수 없는 영상 ${bad}개` : ''), 7000);
+}
+
+/* ---- 오른쪽 칸: 이 샷의 판 ---- */
+const takeVideo = $<HTMLVideoElement>('takeVideo');
+let takeUrl = '';
+function previewTake(t: Take | null) {
+  if (takeUrl) { URL.revokeObjectURL(takeUrl); takeUrl = ''; }
+  takeVideo.hidden = !t;
+  if (!t) { takeVideo.removeAttribute('src'); takeVideo.load(); return; }
+  takeUrl = URL.createObjectURL(t.blob);
+  takeVideo.src = takeUrl;
+  takeVideo.play().catch(() => {});
+}
+function renderTakes() {
+  const c = current();
+  const box = $('takeList');
+  box.innerHTML = '';
+  if (!c) { $('takeInfo').textContent = ''; return; }
+  const h = takeHead(c);
+  const list = h.takes || [];
+  $('takeInfo').textContent = !list.length ? '없음 (콘티 그림)' : h.takeOk ? `확정 · ${list.length}판` : `고르는 중 · ${list.length}판`;
+  ($('takeOkBtn') as HTMLButtonElement).disabled = !h.take;
+  $('takeOkBtn').textContent = h.takeOk ? '✓ 확정됨 (풀기)' : '✓ 이 판으로 확정';
+  ($('takeHide') as HTMLButtonElement).disabled = !h.take;
+  for (const t of list) {
+    const r = document.createElement('div');
+    r.className = 'row tkrow' + (h.take === t.id ? ' on' : '');
+    const res = `${t.w}×${t.h}`;
+    r.innerHTML = `<button class="mini grow tkpick" title="이 판을 타임라인에 깔기"></button><button class="mini tkplay" title="여기서 미리 보기">▶</button><button class="mini tkdel" title="이 판 지우기">🗑</button>`;
+    r.querySelector('.tkpick')!.textContent = `${h.take === t.id ? (h.takeOk ? '✅' : '●') : '○'} T${t.no} · ${round3(t.dur)}초 · ${res}${t.up ? ' ⬆업스케일' : ''}`;
+    (r.querySelector('.tkpick') as HTMLElement).title = `${t.name}${t.src ? ` (원본: ${t.src})` : ''} · ${t.date}`;
+    r.querySelector('.tkpick')!.addEventListener('click', () => {
+      if (h.take === t.id) { previewTake(t); return; }
+      const b = psnap(); placeTake(h, t); precord(b, '판 고르기'); afterTake(); previewTake(t);
+    });
+    r.querySelector('.tkplay')!.addEventListener('click', () => previewTake(t));
+    r.querySelector('.tkdel')!.addEventListener('click', () => {
+      if (!confirm(`T${t.no} (${t.name}) 판을 지울까요? (되돌리기 가능)`)) return;
+      const b = psnap();
+      h.takes = list.filter((x) => x !== t);
+      if (h.take === t.id) placeTake(h, h.takes[h.takes.length - 1] || null);
+      precord(b, '판 지우기'); afterTake(); previewTake(null);
+    });
+    box.appendChild(r);
+  }
+}
+function afterTake() { audioKey = ''; stopPreview(); renderCuts(); layoutTimeline(); renderTakes(); scheduleSave(); if (tlp.shown) tlDraw(); }
+$('takeAdd').addEventListener('click', () => { const c = current(); if (!c) return; takeForce = c; $('fileTake').click(); });
+$('takeOkBtn').addEventListener('click', () => { const c = current(); if (!c) return; const h = takeHead(c); if (!h.take) return; const b = psnap(); h.takeOk = !h.takeOk; precord(b, h.takeOk ? '판 확정' : '판 확정 풀기'); afterTake(); });
+$('takeHide').addEventListener('click', () => { const c = current(); if (!c) return; const h = takeHead(c); const b = psnap(); placeTake(h, null); precord(b, '판 걷기'); afterTake(); previewTake(null); });
+/** 컷 목록 위: 영상 진행 (샷 단위) */
+function renderTakeSum() {
+  const el = $('takeSum');
+  const n = [0, 0, 0];
+  for (let i = 0; i < project.cuts.length;) { const sh = shotOf(project, project.cuts[i]); n[takeState(sh[0])]++; i += sh.length; }
+  el.hidden = !(n[1] + n[2]);
+  el.innerHTML = `🎬 <b class="ok">${n[2]}</b> 확정 · <b class="mid">${n[1]}</b> 고르는 중 · ${n[0]} 없음`;
+  el.title = `샷 ${n[0] + n[1] + n[2]}개 중 생성 영상 확정 ${n[2]}, 고르는 중 ${n[1]}, 아직 없음 ${n[0]}`;
+}
+
+/* ================= 캐릭터 기준 그림 ================= */
+const dlgChars = $<HTMLDialogElement>('dlgChars');
+$('mnChars').addEventListener('click', () => { dlgMenu.close(); renderChars(); dlgChars.showModal(); });
+$('chClose').addEventListener('click', () => dlgChars.close());
+$('chAdd').addEventListener('click', () => $('fileChars').click());
+$<HTMLInputElement>('fileChars').addEventListener('change', async (e) => {
+  const inp = e.target as HTMLInputElement;
+  const files = [...(inp.files || [])];
+  inp.value = '';
+  for (const f of files) {
+    const blob = new Blob([await f.arrayBuffer()], { type: f.type || 'image/png' });
+    project.chars = [...(project.chars || []), { id: uid(), name: stem(f.name).replace(/^.*?_?(?:CHR|캐릭터)_/i, ''), blob }];
+  }
+  renderChars();
+  scheduleSave();
+});
+const chUrls: string[] = [];
+function renderChars() {
+  const box = $('chList');
+  box.innerHTML = '';
+  while (chUrls.length) URL.revokeObjectURL(chUrls.pop()!);
+  const list = project.chars || [];
+  if (!list.length) { box.innerHTML = '<p class="dim small">아직 없습니다. ＋ 그림 넣기로 확정 캐릭터 그림을 넣으세요.</p>'; return; }
+  for (const x of list) {
+    const r = document.createElement('div');
+    r.className = 'row chrow';
+    const url = URL.createObjectURL(x.blob);
+    chUrls.push(url);
+    r.innerHTML = `<img alt="" /><input title="캐릭터 이름 (대사·메모에서 이 이름을 찾습니다)" /><button class="mini" title="지우기">🗑</button>`;
+    r.querySelector('img')!.src = url;
+    const inp = r.querySelector('input')!;
+    inp.value = x.name;
+    inp.addEventListener('change', () => { x.name = inp.value.trim() || x.name; scheduleSave(); });
+    r.querySelector('button')!.addEventListener('click', () => { project.chars = (project.chars || []).filter((y) => y !== x); renderChars(); scheduleSave(); });
+    box.appendChild(r);
+  }
 }
 
 /* ================= 폴더 자동 백업 (PC) ================= */

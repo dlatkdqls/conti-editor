@@ -329,3 +329,15 @@ img, canvas { -webkit-user-drag: none; }
 #timeline input:not([type="range"]) { -webkit-user-select: text; user-select: text; }
 input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="radio"]), textarea { -webkit-touch-callout: default; }
 .tlb.armed, .tlclip.armed { outline: 2px solid #ffca28; outline-offset: -2px; }
+/* 생성 영상 판 */
+.cut .tk { position: absolute; top: 8px; right: 8px; background: #e65100cc; color: #fff; font-size: 10px; padding: 1px 5px; border-radius: 9px; }
+.cut .tk.ok { background: #2e7d32dd; }
+#takeSum { padding: 2px 4px; color: var(--dim, #aaa); }
+#takeSum .ok { color: #66bb6a; } #takeSum .mid { color: #ffa726; }
+.tkrow { gap: 4px; margin: 2px 0; }
+.tkrow .tkpick { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tkrow.on .tkpick { outline: 1px solid #ffa726; }
+#takeVideo { width: 100%; max-height: 180px; background: #000; border-radius: 4px; margin: 4px 0; }
+.chrow { gap: 6px; align-items: center; }
+.chrow img { width: 48px; height: 48px; object-fit: contain; background: #fff; border-radius: 4px; }
+.chrow input { flex: 1; min-width: 0; }
