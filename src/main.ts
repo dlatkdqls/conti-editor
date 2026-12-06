@@ -1335,6 +1335,12 @@ renderGuide();
 
 /* ---- 타임라인 ---- */
 const tl = $('timeline');
+// 타임라인을 길게 누르면 뜨는 브라우저 메뉴(복사·이미지 저장 등)를 막는다 (글자 칸은 그대로)
+tl.addEventListener('contextmenu', (e) => {
+  const t = e.target as HTMLElement;
+  if (t.closest('input:not([type="range"]), textarea, select')) return;
+  e.preventDefault();
+});
 let tlPx = +(localStorage.getItem('tlZoom') || 40); // 1초당 화면 px
 let tlBlocks: { c: Cut; el: HTMLElement }[] = [];
 let tlShots: { cuts: Cut[]; el: HTMLElement }[] = [];
@@ -1701,18 +1707,38 @@ function setupCamKeyDrag(m: HTMLElement, c: Cut, key: 'ta' | 'tb') {
   m.addEventListener('pointercancel', up);
 }
 /** 그림(샷) 블록을 좌우로 끌어 다른 자리에 놓기 = 순서 바꾸기. 끄는 동안 놓을 자리가 벌어지고 뒤 샷이 밀린다 */
+/** 손가락으로 타임라인 밀기. 타임라인은 손가락 기본 스크롤을 끄고 직접 움직인다 (S펜 끌기·상자 고르기를 위해) */
+function tlPanStart(e: PointerEvent) {
+  const sc = $('tlScroll'), body = document.querySelector<HTMLElement>('.tlbody')!;
+  const x = e.clientX, y = e.clientY, l = sc.scrollLeft, t = body.scrollTop;
+  return (ev: PointerEvent) => { sc.scrollLeft = l - (ev.clientX - x); body.scrollTop = t - (ev.clientY - y); };
+}
+/** 손가락: 꾹 누르면(0.35초) 끌기, 그냥 밀면 화면 밀기. 펜·마우스는 바로 끌기 */
+const LONG_MS = 350;
 function setupBlockDrag(el: HTMLElement, moving: () => Cut[]) {
   let sx = 0, down = false, drag = false, ins = -1;
+  let sy = 0, finger = false, armed = false, panning = false, lp = 0;
+  let pan: ((ev: PointerEvent) => void) | null = null;
   let take: Cut[] = [];
   let gap: HTMLElement | null = null;
   const track = $('tlTrack');
   el.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.edge,.kmk,.cmk') || addKey(e)) return;
-    sx = e.clientX; down = true; drag = false;
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.edge,.kmk,.cmk')) return;
+    sx = e.clientX; sy = e.clientY; down = true; drag = false;
+    finger = e.pointerType === 'touch'; armed = !finger; panning = false;
     try { el.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+    if (finger) {
+      pan = tlPanStart(e);
+      lp = window.setTimeout(() => { if (down && !panning) { armed = true; el.classList.add('armed'); navigator.vibrate?.(15); } }, LONG_MS);
+    }
   });
   el.addEventListener('pointermove', (e) => {
     if (!down) return;
+    if (finger && !armed) {
+      if (!panning && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) { panning = true; clearTimeout(lp); }
+      if (panning) pan?.(e);
+      return;
+    }
     if (!drag && Math.abs(e.clientX - sx) < 8) return;
     if (!drag) {
       drag = true;
@@ -1750,6 +1776,9 @@ function setupBlockDrag(el: HTMLElement, moving: () => Cut[]) {
   const up = () => {
     if (!down) return;
     down = false;
+    clearTimeout(lp);
+    el.classList.remove('armed');
+    if (panning) { panning = false; el.dataset.dragged = '1'; setTimeout(() => delete el.dataset.dragged, 400); return; }
     for (const t of tlBlocks) { t.el.classList.remove('dragging'); delete t.el.dataset.x0; }
     gap?.remove();
     gap = null;
@@ -2130,11 +2159,22 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
   let group: { x: AnyClip; kind: Kind; s: number; t: number }[] = [];
   let orig = new Map<AnyClip, number>();
   void rows;
+  let wasSel = false;
+  // 손가락: 꾹 누르면 끌기, 밀면 화면 밀기, 톡 누르면 고르기
+  let fdown: PointerEvent | null = null, fpan: ((ev: PointerEvent) => void) | null = null, fpanning = false, flp = 0;
   d.addEventListener('pointerdown', (e) => {
     if ((e.target as HTMLElement).classList.contains('x')) return;
     e.preventDefault();
     e.stopPropagation();
     try { d.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+    if (e.pointerType === 'touch') {
+      fdown = e; fpanning = false; fpan = tlPanStart(e);
+      flp = window.setTimeout(() => { if (fdown && !fpanning) { const e0 = fdown; fdown = null; d.classList.add('armed'); navigator.vibrate?.(15); begin(e0); } }, LONG_MS);
+      return;
+    }
+    begin(e);
+  });
+  function begin(e: PointerEvent) {
     const cl = (e.target as HTMLElement).classList;
     mode = cl.contains('hl') ? 'l' : cl.contains('hr') ? 'r' : 'move';
     sx = e.clientX; sy = e.clientY; s0 = k.start; o0 = k.offset; l0 = k.len; t0 = k.track;
@@ -2143,15 +2183,22 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
     // 고르기 (Shift·Ctrl·☑ 여러 개 = 더하기/빼기)
     const key = 'k:' + k.id;
     added = addKey(e);
-    if (added) { if (msel.has(key)) msel.delete(key); else msel.add(key); }
+    wasSel = msel.has(key);
+    // 더하기 고르기: 이미 고른 것은 끌지 않고 뗐을 때 뺀다 (끌면 함께 옮김)
+    if (added) { if (!wasSel) msel.add(key); }
     else if (!msel.has(key)) { msel.clear(); msel.add(key); }
     selClip = k.id;
     paintSel();
     renderVcPanel();
     group = mode === 'move' ? selectedClips().filter((x) => x !== k).map((x) => ({ x, kind: kindOf(x), s: x.start, t: x.track })) : [];
     orig = new Map(allClips().map((x) => [x, x.start]));
-  });
+  }
   d.addEventListener('pointermove', (e) => {
+    if (fdown) {
+      if (!fpanning && Math.hypot(e.clientX - fdown.clientX, e.clientY - fdown.clientY) > 8) { fpanning = true; clearTimeout(flp); }
+      if (fpanning) fpan?.(e);
+      return;
+    }
     if (!mode) return;
     const dx = (e.clientX - sx) / tlPx;
     if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 3) moved = true;
@@ -2193,11 +2240,21 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
     if (tlp.shown) tlDraw();
   });
   const up = () => {
+    d.classList.remove('armed');
+    if (fdown) {
+      // 손가락으로 톡 = 고르기만
+      const e0 = fdown;
+      fdown = null;
+      clearTimeout(flp);
+      if (fpanning) { fpanning = false; return; }
+      begin(e0);
+    }
     if (!mode) return;
     const m = mode;
     mode = '';
     const b = before;
     before = null;
+    if (added && wasSel && !moved) { msel.delete('k:' + k.id); paintSel(); }
     // 여럿 중 하나를 그냥 누르면 그것만 고른다
     if (!moved && !added && m === 'move' && msel.size > 1) { msel.clear(); msel.add('k:' + k.id); paintSel(); }
     if (moved && b) { precord(b, group.length ? '여러 개 옮기기' : kind === 'a' ? '사운드 클립' : '영상 클립'); scheduleSave(); }
@@ -3271,9 +3328,11 @@ $('tlCutBtn').addEventListener('click', () => splitAtHead());
   const inner = $('tlInner');
   let m0: { x: number; y: number } | null = null;
   let box: HTMLElement | null = null;
+  let ipan: ((ev: PointerEvent) => void) | null = null;
   inner.addEventListener('pointerdown', (e) => {
     const t = e.target as HTMLElement;
-    if (e.pointerType !== 'mouse' || e.button !== 0 || t.closest('.tlb,.tlclip,.tlshot,#tlRuler,.kmk,.cmk,button,input')) return;
+    if (e.button !== 0 || t.closest('.tlb,.tlclip,.tlshot,#tlRuler,.kmk,.cmk,button,input')) return;
+    if (e.pointerType === 'touch') { ipan = tlPanStart(e); try { inner.setPointerCapture(e.pointerId); } catch { /* 무시 */ } return; }
     if (!addKey(e) && msel.size) { msel.clear(); paintSel(); }
     m0 = { x: e.clientX, y: e.clientY };
     box = document.createElement('div');
@@ -3282,6 +3341,7 @@ $('tlCutBtn').addEventListener('click', () => splitAtHead());
     try { inner.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
   });
   inner.addEventListener('pointermove', (e) => {
+    if (ipan) { ipan(e); return; }
     if (!m0 || !box) return;
     const r = inner.getBoundingClientRect();
     box.style.left = Math.min(m0.x, e.clientX) - r.left + 'px';
@@ -3290,6 +3350,7 @@ $('tlCutBtn').addEventListener('click', () => splitAtHead());
     box.style.height = Math.abs(e.clientY - m0.y) + 'px';
   });
   const up = () => {
+    ipan = null;
     if (!m0 || !box) return;
     const r = box.getBoundingClientRect();
     box.remove();

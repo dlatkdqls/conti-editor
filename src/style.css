@@ -101,7 +101,7 @@ input[type="range"] { accent-color: var(--accent); }
 .tll-vol { height: 28px; }
 .tll-vol input { width: 60px; }
 .bgmname { max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#tlScroll { flex: 1; overflow-x: auto; overflow-y: hidden; touch-action: pan-x pan-y; }
+#tlScroll { flex: 1; overflow-x: auto; overflow-y: hidden; touch-action: none; }
 #tlInner { position: relative; min-width: 100%; padding-right: 60px; }
 #tlRuler { position: relative; height: 20px; cursor: ew-resize; touch-action: none; background: #ffffff08; border-bottom: 1px solid var(--line); }
 #tlRuler .tk { position: absolute; top: 10px; bottom: 0; width: 1px; background: #ffffff40; }
@@ -320,3 +320,11 @@ body.narrow #topbar .ftab { padding: 5px 4px; }
 body.narrow #topbar button.icon { padding: 5px 6px; min-width: 0; }
 body.narrow #side { max-width: min(340px, 80vw); }
 body.narrow #cutlist { max-width: min(220px, 40vw); }
+
+/* 타임라인: 손가락 스크롤은 직접 처리 (S펜 끌기·꾹 눌러 끌기) */
+.tlb, .tlclip { touch-action: none; }
+/* 길게 눌러도 브라우저 메뉴(복사·이미지 저장 등)가 뜨지 않게 */
+#timeline, #timeline * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+#timeline img, #timeline canvas { -webkit-user-drag: none; }
+#timeline input:not([type="range"]) { -webkit-user-select: text; user-select: text; }
+.tlb.armed, .tlclip.armed { outline: 2px solid #ffca28; outline-offset: -2px; }
