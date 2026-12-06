@@ -7,7 +7,7 @@ import { compositeCut, type Bg } from './render';
 import { BRUSHES, BRUSH_KINDS, type BrushKind } from './brushes';
 import { Player, durOf, fmtTime } from './player';
 import { exportVideo, canEncodeVideo, bandH, shotListFiles } from './video';
-import { AudioSync, ImgCache, VideoPool, drawWave, idxAt, layoutCuts, paintAt } from './frames';
+import { AudioSync, ImgCache, VideoPool, bufferOf, drawWave, idxAt, layoutCuts, paintAt } from './frames';
 import { KeyGraph } from './keygraph';
 import { baseName, exportAiPack, exportPdf, exportPdfTable, exportPngs, exportRetakeReport, lastRetakePage, notesText } from './exporter';
 import { parseScript, voiceNo, type ScriptLine } from './script';
@@ -1192,11 +1192,12 @@ function setTool(t: Tool) {
   if (t !== 'text') editor.commitTextEdit();
   if (t !== 'text' && t !== 'select') editor.selText = null;
   if (t !== 'select') editor.selImg = null;
+  if (t === 'camera') unfold('cam');
   editor.render();
   editor.tool = t;
   if (t !== 'picker' && t !== 'camera') lastTool = t;
   if (t === 'camera') { editor.ensureCam(); layoutTimeline(); }
-  document.querySelectorAll<HTMLElement>('#tools .tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+  document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   $('view').style.cursor = t === 'picker' ? 'crosshair' : '';
   if (t === 'pen' || t === 'eraser' || t === 'shape') { const k = t === 'eraser' ? 'eraser' : 'pen'; sizeIn.min = '1'; sizeIn.max = k === 'pen' ? '80' : '200'; sizeIn.value = String(editor.sizes[k]); }
   else if (t === 'text') { sizeIn.min = '8'; sizeIn.max = '200'; sizeIn.value = String(editor.textSize); }
@@ -1204,7 +1205,7 @@ function setTool(t: Tool) {
   updateSizeDot();
   renderCamBox();
 }
-document.querySelectorAll<HTMLElement>('#tools .tool').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool as Tool)));
+document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool as Tool)));
 sizeIn.addEventListener('input', () => {
   const v = +sizeIn.value;
   if (editor.tool === 'pen' || editor.tool === 'eraser') editor.sizes[editor.tool] = v;
@@ -3180,7 +3181,7 @@ function setupSplit(bar: HTMLElement, target: HTMLElement, key: string, axis: 'x
   if (saved) apply(Math.max(min, Math.min(max(), +saved)));
   bar.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    bar.setPointerCapture(e.pointerId);
+    try { bar.setPointerCapture(e.pointerId); } catch { /* 합성 이벤트 */ }
     bar.classList.add('on');
     const r = target.getBoundingClientRect();
     const v0 = axis === 'x' ? r.width : r.height, p0 = axis === 'x' ? e.clientX : e.clientY;
@@ -3199,6 +3200,7 @@ function setupSplit(bar: HTMLElement, target: HTMLElement, key: string, axis: 'x
 setupSplit($('splitL'), $('cutlist'), 'lay.cutlist', 'x', 1, 90, () => window.innerWidth * 0.45);
 setupSplit($('splitR'), $('side'), 'lay.side', 'x', -1, 200, () => window.innerWidth * 0.5);
 setupSplit($('splitT'), tl, 'lay.timeline', 'y', -1, 90, () => window.innerHeight * 0.8);
+setupSplit($('splitTL'), document.querySelector<HTMLElement>('.tllabels')!, 'lay.tllabels', 'x', 1, 70, () => Math.min(520, window.innerWidth * 0.5));
 
 /* ================= 타임라인 편집 켬/끔 · 상자 선택 ================= */
 function setupToggle(id: string, get: () => boolean, set: (v: boolean) => void, key: string, on: string, off: string) {
@@ -3514,3 +3516,95 @@ $('mnBkDir').addEventListener('click', async () => {
   renderBkDirBtn();
   toast(`📁 10분마다 바뀐 내용을 ${d.name}\\_자동백업 에 저장합니다 (프로젝트마다 5개를 돌려 씀)` + (w ? ` · 첫 백업: ${w}` : ''), 6000);
 });
+
+
+/* ================= 위쪽 기능 묶음 (펼치기·접기) ================= */
+{
+  const bar = $('subbar');
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>('#ftabs .ftab')];
+  const open = (t: string) => {
+    bar.hidden = !t;
+    tabs.forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+    bar.querySelectorAll<HTMLElement>('.subtab').forEach((d) => { d.hidden = d.dataset.tab !== t; });
+    localStorage.setItem('ui.tab', t);
+    // 접혀 있는 묶음 안의 도구를 쓰는 중이면 묶음 단추에 점을 찍는다
+    markTabs();
+  };
+  tabs.forEach((b) => b.addEventListener('click', () => open(bar.hidden || !b.classList.contains('on') ? b.dataset.tab! : '')));
+  $('subClose').addEventListener('click', () => open(''));
+  function markTabs() {
+    for (const b of tabs) {
+      const box = bar.querySelector<HTMLElement>(`.subtab[data-tab="${b.dataset.tab}"]`);
+      b.classList.toggle('has', !!box?.querySelector('.tool.on') && (bar.hidden || !b.classList.contains('on')));
+    }
+  }
+  new MutationObserver(markTabs).observe(bar, { subtree: true, attributes: true, attributeFilter: ['class'] });
+  open(localStorage.getItem('ui.tab') || '');
+}
+
+/* ================= 오른쪽 칸: 기능별 접기·펼치기 ================= */
+{
+  const boxes = [...document.querySelectorAll<HTMLElement>('#side .fold')];
+  const saved: Record<string, boolean> = JSON.parse(localStorage.getItem('ui.fold') || '{}');
+  // 처음에는 자주 쓰는 것만 펼친다
+  const def: Record<string, boolean> = { cut: false, text: false, layer: false, snd: true, cam: true, tr: true, key: true, input: true };
+  const set = (b: HTMLElement, closed: boolean) => {
+    b.classList.toggle('folded', closed);
+    saved[b.dataset.fold!] = closed;
+    localStorage.setItem('ui.fold', JSON.stringify(saved));
+  };
+  for (const b of boxes) {
+    const k = b.dataset.fold!;
+    b.classList.toggle('folded', saved[k] ?? def[k] ?? false);
+    const h = b.querySelector('h3')!;
+    h.title = '눌러서 접기/펼치기';
+    h.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button, input, select, label')) return;
+      set(b, !b.classList.contains('folded'));
+    });
+  }
+  $('foldOpen').addEventListener('click', () => boxes.forEach((b) => set(b, false)));
+  $('foldClose').addEventListener('click', () => boxes.forEach((b) => set(b, true)));
+}
+/** 도구를 쓰면 그 상자를 펼친다 (카메라 → 🎥) */
+function unfold(k: string) {
+  const b = document.querySelector<HTMLElement>(`#side .fold[data-fold="${k}"]`);
+  if (b?.classList.contains('folded')) b.querySelector('h3')!.click();
+}
+
+/* ================= 영상 소리 분리 ================= */
+$('vcDetach').addEventListener('click', async () => {
+  const k = selVideo();
+  if (!k) return;
+  const ok = await guard('소리 읽는 중…', async () => {
+    const buf = await bufferOf(k.blob);
+    if (!buf) { toast('이 영상에는 떼어 낼 소리가 없거나 읽을 수 없는 형식입니다', 4000); return false; }
+    const b = psnap();
+    clipDur.set(k.blob, buf.duration);
+    const start = k.start;
+    const nk: AudioClip = { id: uid(), blob: k.blob, name: `${k.name} (소리)`, start, track: freeTrack('a', start, start + k.len), offset: k.offset, len: k.len, vol: k.vol ?? 1 };
+    project.clips = [...(project.clips || []), nk];
+    k.audio = false;
+    precord(b, '영상 소리 분리');
+    audioKey = '';
+    selClip = nk.id;
+    layoutTimeline();
+    renderVcPanel();
+    scheduleSave();
+    return true;
+  });
+  if (ok) toast('🔊 영상 소리를 사운드 트랙의 클립으로 떼어 냈습니다. 따로 옮기고 자르고 크기를 바꿀 수 있어요. (되돌리기: Ctrl+Z)', 4500);
+});
+
+/** 위쪽 줄이 넘치면 단추 이름을 숨겨 한 줄로 */
+{
+  const tb = $('topbar');
+  const fit = () => {
+    tb.classList.remove('compact');
+    const kids = [...tb.children] as HTMLElement[];
+    const wraps = () => kids.some((k) => k.offsetParent && k.offsetTop > kids[0].offsetTop + 8);
+    if (wraps()) tb.classList.add('compact');
+  };
+  new ResizeObserver(fit).observe(document.body);
+  fit();
+}

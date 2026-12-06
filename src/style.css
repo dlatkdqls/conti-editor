@@ -236,7 +236,7 @@ dialog .col button { text-align: left; }
 }
 #tlPrevSub { bottom: 18px; }
 
-.tname { background: transparent; border: 1px solid transparent; color: var(--text); font-size: 12px; width: 82px; padding: 1px 3px; border-radius: 3px; }
+.tname { background: transparent; border: 1px solid transparent; color: var(--text); font-size: 12px; flex: 1 1 auto; width: 40px; min-width: 24px; padding: 1px 3px; border-radius: 3px; }
 .tname:hover, .tname:focus { border-color: var(--line); background: #0004; }
 .tlclip.vid { background: #233a3a; border: 1px solid #4dd0c4; cursor: grab; touch-action: none; background-repeat: repeat-x; background-size: auto 100%; }
 .tlclip.vid.sel { box-shadow: 0 0 0 2px #fff; }
@@ -267,3 +267,25 @@ dialog.wide { width: min(1100px, 94vw); }
 .rtc.wipe figure + figure { position: absolute; inset: 0; }
 .rtc.wipe figure + figure figcaption { text-align: right; }
 .rtc.wipe figure + figure img { clip-path: inset(0 0 0 var(--wipe, 50%)); }
+
+/* 위쪽 기능 묶음 */
+.ftabs { gap: 2px; }
+.ftab { position: relative; }
+.ftab.on { background: var(--panel2); border-color: var(--accent); color: var(--accent); }
+.ftab.has::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--sel); }
+#subbar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--panel2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+#subbar .subtab[hidden] { display: none; }
+/* 오른쪽 칸 접기 */
+.foldall { margin: 0 2px 6px; gap: 4px; }
+.fold > h3 { cursor: pointer; user-select: none; }
+.fold > h3::before { content: '▾'; font-size: 11px; opacity: .6; width: 10px; }
+.fold.folded > h3::before { content: '▸'; }
+.fold.folded > h3 { margin-bottom: 0; }
+.fold.folded > :not(h3) { display: none !important; }
+/* 트랙 이름 칸: 폭이 바뀌면 이름 칸이 따라 늘어난다 */
+.tll > span { display: flex; align-items: center; gap: 3px; flex: 1 1 auto; min-width: 0; }
+/* 자리가 모자라면 위쪽 단추는 아이콘만 (이름은 마우스를 올리면 나옴) */
+#topbar.compact .lbl { display: none; }
+#topbar.compact .ftab .lbl { display: inline; font-size: 0; }
+#topbar.compact .ftab .lbl::after { content: '▾'; font-size: 12px; }
+#topbar.compact .projname { width: 120px; }
