@@ -4,7 +4,11 @@ import { bitmap, drawImageLayer, drawText, textBox } from './render';
 import { flushLayer } from './storage';
 
 export type Tool = 'select' | 'pen' | 'eraser' | 'text' | 'hand';
-export type CompareMode = 'off' | 'side' | 'overlay';
+/** 보기: 콘티만, 3D만, 나란히(왼쪽 3D·오른쪽 콘티), 겹쳐(콘티 위에 3D 반투명) */
+export type ViewMode = 'base' | '3d' | 'side' | 'overlay';
+export type CompareMode = ViewMode;
+const VIEWS: ViewMode[] = ['base', '3d', 'side', 'overlay'];
+const savedView = localStorage.getItem('viewMode') as ViewMode | null;
 
 type Action =
   | { t: 'raster'; layer: DrawLayer; x: number; y: number; before: ImageData; after: ImageData }
@@ -36,7 +40,7 @@ export class Editor {
   color = '#e53935';
   sizes: Record<'pen' | 'eraser', number> = { pen: 6, eraser: 30 };
   textSize = 48;
-  compare: CompareMode = 'off';
+  compare: ViewMode = savedView && VIEWS.includes(savedView) ? savedView : 'base';
   overlayAlpha = 0.5;
   fingerDraw = false;
   penSeen = localStorage.getItem('penSeen') === '1';
@@ -48,6 +52,10 @@ export class Editor {
   private ox = 0;
   private oy = 0;
   private fitted = false;
+  /** 직접 확대·이동하기 전까지는 화면 크기가 바뀌면 다시 맞춘다 */
+  private autoFit = true;
+  private viewW = 0;
+  private viewH = 0;
   private baseBmp: ImageBitmap | null = null;
   private refBmp: ImageBitmap | null = null;
   private hist = new Map<string, History>();
@@ -121,7 +129,7 @@ export class Editor {
     this.baseBmp = base;
     this.refBmp = ref;
     const lab = document.getElementById('compareLabel');
-    if (lab) lab.textContent = cut.refName ? `비교: ${cut.refName}` : '비교용 이미지';
+    if (lab) lab.textContent = cut.refName ? `3D: ${cut.refName}` : '3D 이미지';
     this.loaded = [cut, ...this.loaded.filter((c) => c !== cut)];
     while (this.loaded.length > KEEP_LOADED) await this.unload(this.loaded.pop()!);
     if (!this.fitted) this.fit();
@@ -290,7 +298,14 @@ export class Editor {
       c.width = Math.round(r.width * this.dpr);
       c.height = Math.round(r.height * this.dpr);
     }
-    if (!this.fitted && this.cut) this.fit();
+    const r = this.view.parentElement!.getBoundingClientRect();
+    const dw = r.width - this.viewW, dh = r.height - this.viewH;
+    const had = this.viewW > 0;
+    this.viewW = r.width;
+    this.viewH = r.height;
+    if (this.cut && (!this.fitted || this.autoFit)) { this.fit(); return; }
+    // 확대해 둔 상태면 배율은 두고 가운데만 유지한다
+    if (had) { this.ox += dw / 2; this.oy += dh / 2; }
     this.render();
   }
 
@@ -302,6 +317,7 @@ export class Editor {
     this.ox = (r.width - this.cut.w * this.scale) / 2;
     this.oy = (r.height - this.cut.h * this.scale) / 2;
     this.fitted = true;
+    this.autoFit = true;
     this.render();
   }
 
@@ -330,7 +346,16 @@ export class Editor {
       g.fillRect(0, 0, c.w, c.h);
       g.shadowBlur = 0;
       g.imageSmoothingQuality = 'high';
-      if (this.baseBmp && c.baseVisible) g.drawImage(this.baseBmp, 0, 0, c.w, c.h);
+      if (this.compare === '3d') {
+        if (this.refBmp) this.drawContain(g, this.refBmp, c);
+        else {
+          g.fillStyle = '#9a9aa3';
+          g.font = `${Math.round(c.w / 40)}px sans-serif`;
+          g.textAlign = 'center';
+          g.fillText('이 컷에는 3D 이미지가 없습니다', c.w / 2, c.h / 2);
+          g.textAlign = 'start';
+        }
+      } else if (this.baseBmp && c.baseVisible) g.drawImage(this.baseBmp, 0, 0, c.w, c.h);
       if (this.compare === 'overlay' && this.refBmp) {
         g.globalAlpha = this.overlayAlpha;
         this.drawContain(g, this.refBmp, c);
@@ -374,7 +399,7 @@ export class Editor {
       g.fillStyle = '#9a9aa3';
       g.font = `${14 * this.dpr}px sans-serif`;
       g.textAlign = 'center';
-      g.fillText('이 컷에는 비교용 이미지가 없습니다 (불러오기 → 비교용 참고)', this.cmp.width / 2, this.cmp.height / 2);
+      g.fillText('이 컷에는 3D 이미지가 없습니다', this.cmp.width / 2, this.cmp.height / 2);
       g.textAlign = 'start';
       return;
     }
@@ -446,6 +471,7 @@ export class Editor {
       if (this.gesture) { this.moveGesture(); return; }
     }
     if (this.panDrag && this.panDrag.id === e.pointerId) {
+      this.autoFit = false;
       this.ox = this.panDrag.ox + e.clientX - this.panDrag.x;
       this.oy = this.panDrag.oy + e.clientY - this.panDrag.y;
       this.render();
@@ -522,6 +548,7 @@ export class Editor {
     this.ox = sx - (sx - this.ox) * k;
     this.oy = sy - (sy - this.oy) * k;
     this.scale = ns;
+    this.autoFit = false;
     this.render();
   }
 
@@ -554,6 +581,7 @@ export class Editor {
     }
     const k = ns / g.scale;
     this.scale = ns;
+    this.autoFit = false;
     this.ox = cx - (g.cx - g.ox) * k;
     this.oy = cy - (g.cy - g.oy) * k;
     this.render();

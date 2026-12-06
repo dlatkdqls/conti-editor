@@ -1,9 +1,9 @@
 import './style.css';
 import { cutOrder, newCut, newProject, nextCutNo, uid, verTag, type Cut, type Project } from './model';
-import { Editor, type Tool, type CompareMode } from './editor';
+import { Editor, type Tool, type ViewMode } from './editor';
 import * as st from './storage';
 import { guessProjectName, pickLatest } from './importer';
-import { compositeCut } from './render';
+import { compositeCut, type Bg } from './render';
 import { baseName, exportPdf, exportPngs, notesText } from './exporter';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -371,14 +371,18 @@ function updateSizeDot() {
 $('btnUndo').addEventListener('click', () => editor.undo());
 $('btnRedo').addEventListener('click', () => editor.redo());
 
-const cmpSel = $<HTMLSelectElement>('compareMode');
 const ovAlpha = $<HTMLInputElement>('overlayAlpha');
-cmpSel.addEventListener('change', () => {
-  const m = cmpSel.value as CompareMode;
+const viewBtns = [...document.querySelectorAll<HTMLButtonElement>('#views [data-view]')];
+function setView(m: ViewMode) {
+  viewBtns.forEach((b) => b.classList.toggle('on', b.dataset.view === m));
   $('comparePane').hidden = m !== 'side';
+  $('mainLabel').hidden = m !== 'side';
   ovAlpha.hidden = m !== 'overlay';
+  localStorage.setItem('viewMode', m);
   editor.setCompare(m);
-});
+}
+viewBtns.forEach((b) => b.addEventListener('click', () => setView(b.dataset.view as ViewMode)));
+setView(editor.compare);
 ovAlpha.addEventListener('input', () => { editor.overlayAlpha = +ovAlpha.value / 100; editor.render(); });
 
 $('btnCuts').addEventListener('click', () => { $('cutlist').classList.toggle('closed'); });
@@ -651,6 +655,9 @@ $('btnExport').addEventListener('click', () => {
   editor.commitTextEdit();
   $('expModCount').textContent = String(project.cuts.filter((c) => c.modified).length);
   $('expStatus').textContent = '';
+  $('expBg').textContent = exportBg() === 'ref'
+    ? '배경: 3D 이미지 (지금 3D 보기라서). 3D가 없는 컷은 콘티로 나갑니다.'
+    : '배경: 콘티 그림 (3D 보기에서 내보내면 3D 위에 그려 나갑니다)';
   prepared = null;
   dlgExport.showModal();
 });
@@ -662,7 +669,8 @@ function scopeCuts(): Cut[] {
   if (s === 'modified') return project.cuts.filter((c) => c.modified);
   return project.cuts;
 }
-function expKey() { return [radio('expScope'), radio('expFmt'), $<HTMLInputElement>('expNotes').checked, project.version].join('|'); }
+const exportBg = (): Bg => (editor.compare === '3d' ? 'ref' : 'base');
+function expKey() { return [radio('expScope'), radio('expFmt'), $<HTMLInputElement>('expNotes').checked, project.version, exportBg()].join('|'); }
 document.querySelectorAll('#dlgExport input').forEach((i) => i.addEventListener('change', () => { prepared = null; $('expStatus').textContent = ''; }));
 
 async function buildExport(): Promise<File[] | null> {
@@ -675,8 +683,8 @@ async function buildExport(): Promise<File[] | null> {
   }
   if (!cuts.length) { toast('내보낼 컷이 없습니다'); return null; }
   const prog = (i: number) => busy(true, `만드는 중… ${Math.min(i + 1, cuts.length)}/${cuts.length}`);
-  if (fmt === 'png') return exportPngs(project, cuts, notes, prog);
-  return [await exportPdf(project, cuts, fmt === 'pdf6' ? 6 : 1, notes, prog)];
+  if (fmt === 'png') return exportPngs(project, cuts, notes, prog, exportBg());
+  return [await exportPdf(project, cuts, fmt === 'pdf6' ? 6 : 1, notes, prog, exportBg())];
 }
 
 $('expShare').addEventListener('click', async () => {

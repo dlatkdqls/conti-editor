@@ -69,10 +69,18 @@ export function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: num
 }
 
 /* ---- 컷 합성 ---- */
-export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut): Promise<void> {
+/** 배경: base = 콘티 그림, ref = 3D 이미지(없으면 콘티) */
+export type Bg = 'base' | 'ref';
+
+export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut, bg: Bg = 'base'): Promise<void> {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, cut.w, cut.h);
-  if (cut.base && cut.baseVisible) ctx.drawImage(await bitmap(cut.base), 0, 0, cut.w, cut.h);
+  if (bg === 'ref' && cut.ref) {
+    const b = await bitmap(cut.ref);
+    const s = Math.min(cut.w / b.width, cut.h / b.height);
+    const w = b.width * s, h = b.height * s;
+    ctx.drawImage(b, (cut.w - w) / 2, (cut.h - h) / 2, w, h);
+  } else if (cut.base && cut.baseVisible) ctx.drawImage(await bitmap(cut.base), 0, 0, cut.w, cut.h);
   for (const l of cut.layers) {
     if (!l.visible) continue;
     ctx.save();
@@ -89,20 +97,20 @@ export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut): Promise<
   }
 }
 
-export async function compositeCut(cut: Cut, maxW = 0): Promise<HTMLCanvasElement> {
+export async function compositeCut(cut: Cut, maxW = 0, bg: Bg = 'base'): Promise<HTMLCanvasElement> {
   const s = maxW && cut.w > maxW ? maxW / cut.w : 1;
   const c = document.createElement('canvas');
   c.width = Math.round(cut.w * s);
   c.height = Math.round(cut.h * s);
   const ctx = c.getContext('2d')!;
   ctx.scale(s, s);
-  await drawCut(ctx, cut);
+  await drawCut(ctx, cut, bg);
   return c;
 }
 
 /** 그림 아래에 컷 번호·시간·대사·메모를 붙인 한 장 (AI에 보내기용) */
-export async function compositeAnnotated(cut: Cut, projectLabel: string): Promise<HTMLCanvasElement> {
-  const img = await compositeCut(cut);
+export async function compositeAnnotated(cut: Cut, projectLabel: string, bg: Bg = 'base'): Promise<HTMLCanvasElement> {
+  const img = await compositeCut(cut, 0, bg);
   const W = img.width;
   const fs = Math.max(18, Math.round(W / 55));
   const padX = fs;

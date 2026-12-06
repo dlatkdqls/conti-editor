@@ -1,17 +1,17 @@
 // 내보내기: 컷 PNG, 콘티 시트 PDF, 메모 글
 import { verTag, type Cut, type Project } from './model';
-import { compositeAnnotated, compositeCut, FONT, wrapLines } from './render';
+import { compositeAnnotated, compositeCut, FONT, wrapLines, type Bg } from './render';
 import { canvasToBlob } from './storage';
 import { buildPdf, type PdfPage } from './pdf';
 
 export const baseName = (p: Project) => `${p.name}_${verTag(p.version)}`;
 
-export async function exportPngs(p: Project, cuts: Cut[], notes: boolean, progress: (i: number) => void): Promise<File[]> {
+export async function exportPngs(p: Project, cuts: Cut[], notes: boolean, progress: (i: number) => void, bg: Bg = 'base'): Promise<File[]> {
   const out: File[] = [];
   for (let i = 0; i < cuts.length; i++) {
     progress(i);
     const c = cuts[i];
-    const cv = notes ? await compositeAnnotated(c, baseName(p)) : await compositeCut(c);
+    const cv = notes ? await compositeAnnotated(c, baseName(p), bg) : await compositeCut(c, 0, bg);
     out.push(new File([await canvasToBlob(cv)], `${baseName(p)}_${c.no}.png`, { type: 'image/png' }));
   }
   return out;
@@ -24,7 +24,7 @@ async function jpegBytes(c: HTMLCanvasElement): Promise<Uint8Array> {
 // A4 가로, 150dpi 정도
 const A4 = { ptW: 842, ptH: 595, pxW: 1754, pxH: 1240 };
 
-export async function exportPdf(p: Project, cuts: Cut[], perPage: 1 | 6, notes: boolean, progress: (i: number) => void): Promise<File> {
+export async function exportPdf(p: Project, cuts: Cut[], perPage: 1 | 6, notes: boolean, progress: (i: number) => void, bg: Bg = 'base'): Promise<File> {
   const pages: PdfPage[] = [];
   const total = Math.ceil(cuts.length / perPage);
   for (let pi = 0; pi < total; pi++) {
@@ -59,7 +59,7 @@ export async function exportPdf(p: Project, cuts: Cut[], perPage: 1 | 6, notes: 
       const c = slice[k];
       const cx = m + (k % cols) * (cellW + gap);
       const cy = top + Math.floor(k / cols) * (cellH + gap);
-      const img = await compositeCut(c, 1400);
+      const img = await compositeCut(c, 1400, bg);
       const s = Math.min(cellW / img.width, (cellH - textH) / img.height);
       const iw = img.width * s, ih = img.height * s;
       const ix = cx + (cellW - iw) / 2;
