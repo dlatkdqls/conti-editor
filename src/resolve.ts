@@ -52,20 +52,20 @@ export async function exportResolve(p: Project, o: ResolveOpts): Promise<File[]>
   // 같은 내용 파일은 한 번만 (잘라 쓴 클립·영상에서 뗀 소리), 자원은 파일·종류마다 하나
   const fileOf = new Map<string, string>();
   const assetOf = new Map<string, { id: string; dur: number }>();
-  const addAsset = async (b: Blob, fname: string, kind: 'a' | 'v' | 'still'): Promise<{ id: string; dur: number }> => {
+  const addAsset = async (b: Blob, fname: string, kind: 'a' | 'v' | 'vm' | 'still'): Promise<{ id: string; dur: number }> => {
     const key = await contentKey(b);
     let fn = fileOf.get(key);
     if (!fn) { fn = uniq(fname); fileOf.set(key, fn); files.push(new File([b], fn, { type: b.type })); }
     const had = assetOf.get(fn + '|' + kind);
     if (had) return had;
     const id = 'r' + rid++;
-    const dur = kind === 'still' ? 0 : await o.dur(b, kind);
+    const dur = kind === 'still' ? 0 : await o.dur(b, kind === 'vm' ? 'v' : kind);
     const src = esc(fileUrl(o.dir, fn));
     const aud = 'hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000"';
     res.push(kind === 'still'
       ? `    <asset id="${id}" name="${esc(fn)}" src="${src}" start="0s" duration="0s" hasVideo="1" format="r0"/>`
-      : kind === 'v'
-        ? `    <asset id="${id}" name="${esc(fn)}" src="${src}" start="0s" duration="${T(dur)}" hasVideo="1" format="r0" ${aud}/>`
+      : kind === 'v' || kind === 'vm'
+        ? `    <asset id="${id}" name="${esc(fn)}" src="${src}" start="0s" duration="${T(dur)}" hasVideo="1" format="r0"${kind === 'v' ? ' ' + aud : ''}/>`
         : `    <asset id="${id}" name="${esc(fn)}" src="${src}" start="0s" duration="${T(dur)}" ${aud}/>`);
     const r = { id, dur };
     assetOf.set(fn + '|' + kind, r);
@@ -87,20 +87,12 @@ export async function exportResolve(p: Project, o: ResolveOpts): Promise<File[]>
       head: `<video ref="${a.id}" offset="${T(starts[i])}" name="${esc(tag)}" duration="${T(durOf(c))}" start="0s">\n          <marker start="0s" duration="1/${fps}s" value="${esc(tag)}"${note ? ` note="${esc(note)}"` : ''}/>`,
     });
   }
-  const attach = (at: number, xml: string) => {
-    let it = items.find((x) => at >= x.at - 1e-6 && at < x.at + x.len - 1e-6);
-    if (!it) {
-      // 컷 끝보다 뒤에서 시작하면 빈칸(gap)을 늘려 매단다
-      const endAll = items.length ? items[items.length - 1].at + items[items.length - 1].len : 0;
-      let gap = items.find((x) => x.head.startsWith('<gap'));
-      const need = Math.max(at + 1 / fps, endAll) - endAll;
-      if (!gap) { gap = { at: endAll, len: need, kids: [], head: '' }; items.push(gap); }
-      gap.len = Math.max(gap.len, at - endAll + 1 / fps);
-      gap.head = `<gap name="Gap" offset="${T(gap.at)}" duration="${T(gap.len)}" start="0s">`;
-      it = gap;
-    }
-    // 붙는 클립의 offset = 부모 안 시간 (부모 start 0s 기준)
-    it.kids.push(xml.replace('__OFF__', T(at - it.at)));
+  // 줄(lane)마다 클립을 모아, 줄 하나를 묶음(secondary storyline) 하나로 넘긴다.
+  // Resolve는 붙는 클립의 lane 번호를 무시하고 빈 줄부터 채우므로, 묶음으로 넘겨야 줄 순서가 지켜진다.
+  const lanes = new Map<number, { at: number; len: number; body: string }[]>();
+  const add = (lane: number, at: number, len: number, body: string) => {
+    if (!lanes.has(lane)) lanes.set(lane, []);
+    lanes.get(lane)!.push({ at: F(at), len: F(len), body });
   };
   const vol = (v: number, mute = false) => (mute ? '<adjust-volume amount="-96dB"/>' : Math.abs(v - 1) > 0.01 ? `<adjust-volume amount="${(20 * Math.log10(Math.max(0.001, v))).toFixed(1)}dB"/>` : '');
 
@@ -109,9 +101,9 @@ export async function exportResolve(p: Project, o: ResolveOpts): Promise<File[]>
   for (let i = 0; i < vcs.length; i++) {
     const k = vcs[i];
     o.progress(`Resolve용 영상… ${i + 1}/${vcs.length}`);
-    const a = await addAsset(k.blob, safe(k.name.replace(/\.\w+$/, '')) + '.' + extOf(k.blob, k.name), 'v');
+    const a = await addAsset(k.blob, safe(k.name.replace(/\.\w+$/, '')) + '.' + extOf(k.blob, k.name), k.audio ? 'v' : 'vm');
     const sc = Math.abs(k.w - 1) > 0.01 ? `<adjust-transform scale="${k.w.toFixed(3)} ${k.w.toFixed(3)}"/>` : '';
-    attach(k.start, `<asset-clip ref="${a.id}" lane="${k.track + 1}" offset="__OFF__" name="${esc(k.name)}" duration="${T(k.len)}" start="${T(k.offset)}">${sc}${vol(k.vol, !k.audio)}</asset-clip>`);
+    add(k.track + 1, k.start, k.len, `<asset-clip ref="${a.id}" offset="__OFF__" name="${esc(k.name)}" duration="${T(k.len)}" start="${T(k.offset)}">${sc}${k.audio ? vol(k.vol) : ''}</asset-clip>`);
   }
   // 컷 사운드: -1 줄 (컷 길이에서 자른다)
   if (!p.mute?.snd) for (let i = 0; i < cuts.length; i++) {
@@ -120,24 +112,51 @@ export async function exportResolve(p: Project, o: ResolveOpts): Promise<File[]>
     const a = await addAsset(c.sound, `${name}_${safe(c.tag || c.no)}_${safe((c.soundName || 'sound').replace(/\.\w+$/, ''))}.${extOf(c.sound, c.soundName || '')}`, 'a');
     const len = Math.min(a.dur || durOf(c), durOf(c));
     if (F(len) < 1) continue;
-    attach(starts[i], `<asset-clip ref="${a.id}" lane="-1" offset="__OFF__" name="${esc(c.soundName || 'sound')}" duration="${T(len)}" start="0s"/>`);
+    add(-1, starts[i], len, `<asset-clip ref="${a.id}" offset="__OFF__" name="${esc(c.soundName || 'sound')}" duration="${T(len)}" start="0s"/>`);
   }
   // 사운드 클립: -(트랙+2) 줄
   const acs = (p.clips || []).filter((k) => !p.mute?.tr?.[k.track]);
   for (const k of acs) {
     const a = await addAsset(k.blob, safe(k.name.replace(/\.\w+$/, '')) + '.' + extOf(k.blob, k.name), 'a');
     if (F(k.len) < 1) continue;
-    attach(k.start, `<asset-clip ref="${a.id}" lane="${-(k.track + 2)}" offset="__OFF__" name="${esc(k.name)}" duration="${T(k.len)}" start="${T(k.offset)}">${vol(k.vol)}</asset-clip>`);
+    add(-(k.track + 2), k.start, k.len, `<asset-clip ref="${a.id}" offset="__OFF__" name="${esc(k.name)}" duration="${T(k.len)}" start="${T(k.offset)}">${vol(k.vol)}</asset-clip>`);
   }
   // 전체 음악: 맨 아래 줄
   if (p.bgm && !p.mute?.bgm) {
     const a = await addAsset(p.bgm, `${name}_음악.${extOf(p.bgm, p.bgmName || '')}`, 'a');
     const len = Math.min(a.dur || total, total);
-    if (F(len) >= 1) attach(0, `<asset-clip ref="${a.id}" lane="${-((p.atracks || 2) + 2)}" offset="__OFF__" name="${esc(p.bgmName || '음악')}" duration="${T(len)}" start="0s">${vol(p.bgmVol)}</asset-clip>`);
+    if (F(len) >= 1) add(-((p.atracks || 2) + 2), 0, len, `<asset-clip ref="${a.id}" offset="__OFF__" name="${esc(p.bgmName || '음악')}" duration="${T(len)}" start="0s">${vol(p.bgmVol)}</asset-clip>`);
   }
 
-  const end = items.reduce((m, x) => Math.max(m, x.at + x.len), 0);
-  const spine = items.sort((a, b) => a.at - b.at).map((x) => `        ${x.head}${x.kids.map((k) => `\n          ${k}`).join('')}\n        </${x.head.startsWith('<gap') ? 'gap' : 'video'}>`).join('\n');
+  // 줄 번호를 빈틈없이 다시 매기고(영상 1,2… / 소리 -1,-2…), 한 줄 안에서 겹치면 다음 줄로 넘긴다
+  const fr = (n: number) => (n ? `${n}/${fps}s` : '0s');
+  const stories: string[] = [];
+  let end = items.reduce((m, x) => Math.max(m, F(x.at + x.len)), 0);
+  for (const sign of [1, -1]) {
+    let next = sign;
+    for (const lane of [...lanes.keys()].filter((l) => Math.sign(l) === sign).sort((a, b) => Math.abs(a) - Math.abs(b))) {
+      let rest = lanes.get(lane)!.sort((a, b) => a.at - b.at);
+      while (rest.length) {
+        const keep: typeof rest = [], over: typeof rest = [];
+        let t = 0;
+        for (const c of rest) { if (c.at >= t) { keep.push(c); t = c.at + c.len; } else over.push(c); }
+        const parts: string[] = [];
+        t = 0;
+        for (const c of keep) {
+          if (c.at > t) parts.push(`<gap name="Gap" offset="${fr(t)}" duration="${fr(c.at - t)}" start="0s"/>`);
+          parts.push(c.body.replace('__OFF__', fr(c.at)));
+          t = c.at + c.len;
+        }
+        end = Math.max(end, t);
+        stories.push(`<spine lane="${next}" offset="0s">\n            ${parts.join('\n            ')}\n          </spine>`);
+        next += sign;
+        rest = over;
+      }
+    }
+  }
+  // 묶음은 모두 첫 컷(0초)에 매단다
+  if (items.length && stories.length) items[0].kids.push(...stories);
+  const spine = items.map((x) => `        ${x.head}${x.kids.map((k) => `\n          ${k}`).join('')}\n        </video>`).join('\n');
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
 <fcpxml version="1.8">
@@ -147,7 +166,7 @@ ${res.join('\n')}
   <library>
     <event name="${esc(name)}">
       <project name="${esc(name)}">
-        <sequence format="r0" duration="${T(end)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+        <sequence format="r0" duration="${fr(end)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
           <spine>
 ${spine}
           </spine>
