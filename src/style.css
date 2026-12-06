@@ -73,6 +73,9 @@ input[type="range"] { accent-color: var(--accent); }
 #kgEi, #kgEo { width: 110px; }
 .tlb .kmk { position: absolute; bottom: 3px; width: 9px; height: 9px; margin-left: -4px; background: #ffca28; transform: rotate(45deg); border: 1px solid #0008; cursor: pointer; z-index: 2; }
 .tlb .kmk:hover { background: #ff7043; }
+.tlb .cmk { position: absolute; top: 14px; width: 10px; height: 10px; margin-left: -5px; background: #4fc3f7; transform: rotate(45deg); border: 1px solid #0008; cursor: ew-resize; z-index: 3; touch-action: none; }
+.tlb .cmk:hover { background: #fff; }
+.tlb .cbar { position: absolute; top: 18px; height: 2px; background: #4fc3f7aa; pointer-events: none; z-index: 2; }
 .keybar { position: relative; height: 14px; background: #ffffff10; border-radius: 3px; margin: 2px 0 4px; }
 .keybar .kd { position: absolute; top: 1px; width: 10px; height: 10px; margin-left: -5px; background: #ffca28; transform: rotate(45deg); cursor: pointer; }
 .keybar .kd.on { background: #ff7043; }
@@ -239,3 +242,12 @@ dialog .col button { text-align: left; }
 .tlclip.vid.sel { box-shadow: 0 0 0 2px #fff; }
 #tlVid .tltrack { background: #ffffff04; }
 #vcPanel input[type=range] { width: 70px; }
+
+.ctxmenu { position: fixed; z-index: 100; background: #2b2b30; border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px #000a; max-height: 60vh; overflow-y: auto; min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+.ctxmenu .ctxhead { font-size: 12px; color: #aaa; padding: 4px 6px; }
+.ctxmenu button { display: flex; align-items: center; gap: 8px; text-align: left; background: transparent; border: 0; padding: 4px 6px; border-radius: 5px; }
+.ctxmenu button:hover { background: #ffffff18; }
+.ctxmenu canvas { background: #fff; border-radius: 3px; max-width: 40px; max-height: 40px; }
+
+.tlb.dragging, .tlshot.dragging { opacity: 0.5; outline: 2px dashed #4b8cf5; }
+.tlins { position: absolute; top: 0; bottom: 0; width: 4px; background: #4b8cf5; z-index: 5; border-radius: 2px; pointer-events: none; }

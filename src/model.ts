@@ -43,24 +43,28 @@ export interface ImageLayer extends LayerBase {
 
 /** 오브젝트 키: 그 시점의 위치·크기·회전·투명도 */
 /** ei·eo: 이즈 인/아웃 세기 0~1 (없으면 오브젝트의 기본 움직임을 따른다) */
-export interface ObjKey { t: number; x: number; y: number; w: number; h: number; rot: number; op: number; ei?: number; eo?: number }
+export interface ObjKey { t: number; x: number; y: number; w: number; h: number; rot: number; op: number; ei?: number; eo?: number; yi?: number; yo?: number }
 export const KEY_CH = ['x', 'y', 'w', 'h', 'rot', 'op'] as const;
 /** 기본 이즈 세기: 부드럽게 = 1/3 (스무스스텝과 같다), 일정하게 = 0 */
 export const easeDef = (l: { kease?: 'ease' | 'linear' }) => (l.kease === 'linear' ? 0 : 1 / 3);
-/** 베지어 (0,0)-(x1,0)-(x2,1)-(1,1) 위에서 x → y */
-export function easeK(x: number, x1: number, x2: number): number {
+/** 베지어 (0,0)-(x1,y1)-(x2,y2)-(1,1) 위에서 x → y (y1·y2 = 탄젠트 기울기) */
+export function easeK(x: number, x1: number, x2: number, y1 = 0, y2 = 1): number {
   if (x <= 0) return 0;
   if (x >= 1) return 1;
   const bx = (s: number) => 3 * s * (1 - s) * (1 - s) * x1 + 3 * s * s * (1 - s) * x2 + s * s * s;
   let lo = 0, hi = 1, s = x;
   for (let i = 0; i < 30; i++) { s = (lo + hi) / 2; if (bx(s) < x) lo = s; else hi = s; }
-  return 3 * s * s * (1 - s) + s * s * s;
+  return 3 * s * (1 - s) * (1 - s) * y1 + 3 * s * s * (1 - s) * y2 + s * s * s;
+}
+/** 이즈 값 묶음으로 진행률 바꾸기: eo·yo = 앞 키 나가는 쪽, ei·yi = 뒤 키 들어오는 쪽 */
+export function easeSeg(k: number, def: number, eo?: number, yo?: number, ei?: number, yi?: number): number {
+  const o = Math.max(0.001, Math.min(1, eo ?? def)), i = Math.max(0.001, Math.min(1, ei ?? def));
+  if ((eo ?? def) === 0 && (ei ?? def) === 0 && !yo && !yi) return k;
+  return easeK(k, o, 1 - i, yo ?? 0, 1 - (yi ?? 0));
 }
 /** 키 a→b 사이 진행률 k(0~1)를 이즈를 넣어 바꾼다 */
 export function segEase(l: ImageLayer, a: ObjKey, b: ObjKey, k: number): number {
-  const d = easeDef(l);
-  const eo = Math.max(0, Math.min(1, a.eo ?? d)), ei = Math.max(0, Math.min(1, b.ei ?? d));
-  return easeK(k, eo, 1 - ei);
+  return easeSeg(k, easeDef(l), a.eo, a.yo, b.ei, b.yi);
 }
 export type ObjPose = Omit<ObjKey, 't'>;
 
@@ -117,7 +121,17 @@ export interface Cut {
 
 /** 카메라 프레임: 가운데(x,y)와 폭(w), 높이는 컷 비율대로 (컷 좌표) */
 export interface CamRect { x: number; y: number; w: number }
-export interface Cam { a: CamRect; b: CamRect; ease: 'linear' | 'ease'; move?: CamMove; shake?: number }
+/** ta·tb: 시작·끝 키 시간(컷 안 초, 없으면 0·컷 길이). eo·yo: 시작 키에서 나가는 이즈(세기·기울기), ei·yi: 끝 키로 들어오는 이즈 */
+export interface Cam { a: CamRect; b: CamRect; ease: 'linear' | 'ease'; move?: CamMove; shake?: number; ta?: number; tb?: number; eo?: number; yo?: number; ei?: number; yi?: number }
+/** 카메라 시작·끝 키 시간 (초) */
+export function camTimes(c: Cut): [number, number] {
+  const d = Math.max(0.001, c.duration || 0);
+  const cam = c.cam;
+  let ta = Math.max(0, Math.min(d, cam?.ta ?? 0)), tb = Math.max(0, Math.min(d, cam?.tb ?? d));
+  if (tb <= ta) tb = Math.min(d, ta + 0.001);
+  if (tb <= ta) ta = Math.max(0, tb - 0.001);
+  return [ta, tb];
+}
 
 /** 카메라 용어 (2D 콘티에서는 줌과 트럭, 팬과 트랙이 화면상 비슷하게 보이지만 이름으로 연출 의도를 남긴다) */
 export type CamMove = 'custom' | 'fix' | 'zoomIn' | 'zoomOut' | 'truckIn' | 'truckOut' | 'panL' | 'panR' | 'tiltUp' | 'tiltDown' | 'trackL' | 'trackR' | 'boomUp' | 'boomDown';
@@ -171,7 +185,11 @@ export function defaultCam(c: Cut): Cam {
 export function camAt(c: Cut, k: number): { x: number; y: number; w: number; h: number } {
   if (!c.cam) return { x: 0, y: 0, w: c.w, h: c.h };
   const t = Math.max(0, Math.min(1, k));
-  const e = c.cam.ease === 'ease' ? t * t * (3 - 2 * t) : t;
+  const [ta, tb] = camTimes(c);
+  const sec = t * Math.max(0.001, c.duration || 0);
+  const u = Math.max(0, Math.min(1, (sec - ta) / (tb - ta)));
+  const cm = c.cam;
+  const e = easeSeg(u, cm.ease === 'ease' ? 1 / 3 : 0, cm.eo, cm.yo, cm.ei, cm.yi);
   const { a, b } = c.cam;
   // 크기는 곱으로 보간해야 줌이 일정한 속도로 보인다
   const w = a.w * Math.pow(b.w / a.w, e);

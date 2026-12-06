@@ -99,7 +99,7 @@ export class Editor {
   /** 화면비 가이드·세이프 영역 */
   guide = lsj('guide', { aspect: '', safe: false, center: false });
   private onionCache = new Map<Cut, { key: Blob | null; cv: Promise<HTMLCanvasElement> }>();
-  private camDrag: { which: 'a' | 'b'; mode: 'move' | 'scale'; start: CamRect; px: number; py: number; before: Cam } | null = null;
+  private camDrag: { which: 'a' | 'b'; mode: 'move' | 'scale'; start: CamRect; px: number; py: number; before: Cam; both?: boolean; other?: CamRect } | null = null;
 
   private ctx: CanvasRenderingContext2D;
   private cmpCtx: CanvasRenderingContext2D;
@@ -1125,6 +1125,8 @@ export class Editor {
 
   /* ================= 카메라 움직임 ================= */
   private camBox(c: Cut, r: CamRect) { const h = (r.w * c.h) / c.w; return { x: r.x - r.w / 2, y: r.y - h / 2, w: r.w, h }; }
+  /** 카메라 프레임을 끌 때 두 프레임을 같이 옮기기 */
+  camBoth = false;
   ensureCam(): Cam | null {
     const c = this.cut;
     if (!c) return null;
@@ -1181,6 +1183,18 @@ export class Editor {
         }
       }
     }
+    // 가운데 ✛ (줌 중심)
+    if (edit) {
+      for (const [r, col] of [[cam.a, '#2e9d4a'], [cam.b, '#e53935']] as const) {
+        const s = 10 * px;
+        g.strokeStyle = '#fff';
+        g.lineWidth = 5 * px;
+        g.beginPath(); g.moveTo(r.x - s, r.y); g.lineTo(r.x + s, r.y); g.moveTo(r.x, r.y - s); g.lineTo(r.x, r.y + s); g.stroke();
+        g.strokeStyle = col;
+        g.lineWidth = 2.5 * px;
+        g.stroke();
+      }
+    }
     // 화살표: 시작 가운데 → 끝 가운데
     const ax = cam.a.x, ay = cam.a.y, bx = cam.b.x, by = cam.b.y;
     const L = Math.hypot(bx - ax, by - ay);
@@ -1230,14 +1244,21 @@ export class Editor {
       }
       if (hit) break;
     }
+    // 가운데 ✛ (줌 중심): 작은 프레임부터
+    const order = (cam.a.w <= cam.b.w ? ['a', 'b'] : ['b', 'a']) as ('a' | 'b')[];
+    if (!hit) for (const which of order) if (Math.hypot(p.x - cam[which].x, p.y - cam[which].y) < tol * 1.4) { hit = { which, mode: 'move' }; break; }
+    // 안쪽을 끌면 그 자리를 덮는 작은 프레임을 옮긴다 (줌 중심 옮기기)
     if (!hit) {
-      for (const which of ['b', 'a'] as const) {
+      for (const which of order) {
         const r = this.camBox(c, cam[which]);
         if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) { hit = { which, mode: 'move' }; break; }
       }
     }
     if (!hit) return;
-    this.camDrag = { ...hit, start: { ...cam[hit.which] }, px: p.x, py: p.y, before: JSON.parse(JSON.stringify(cam)) };
+    const o = hit.which === 'a' ? 'b' : 'a';
+    // Shift 또는 '두 프레임 같이' 켬: 두 프레임을 함께 옮긴다
+    const both = hit.mode === 'move' && (e.shiftKey || this.camBoth);
+    this.camDrag = { ...hit, start: { ...cam[hit.which] }, px: p.x, py: p.y, before: JSON.parse(JSON.stringify(cam)), both, other: { ...cam[o] } };
     this.drag = {
       id: e.pointerId,
       move: (ev) => {
@@ -1245,7 +1266,10 @@ export class Editor {
         if (!d || !cm) return;
         const q = this.toCut(ev);
         const r = cm[d.which];
-        if (d.mode === 'move') { r.x = d.start.x + (q.x - d.px); r.y = d.start.y + (q.y - d.py); }
+        if (d.mode === 'move') {
+          r.x = d.start.x + (q.x - d.px); r.y = d.start.y + (q.y - d.py);
+          if (d.both && d.other) { const r2 = cm[d.which === 'a' ? 'b' : 'a']; r2.x = d.other.x + (q.x - d.px); r2.y = d.other.y + (q.y - d.py); }
+        }
         else {
           // 가운데 기준으로 크기 (비율 고정)
           const d0 = Math.max(1, Math.hypot(d.px - d.start.x, d.py - d.start.y));
@@ -1900,6 +1924,112 @@ export class Editor {
 
   private rotHandleDist() { return 34 / this.scale; }
 
+  /* ================= 펜 획을 오브젝트처럼 ================= */
+  /** 그 자리에 그림이 있는 맨 위 그림 레이어와 그 점 */
+  private strokeAt(p: { x: number; y: number }): { layer: DrawLayer; x: number; y: number } | null {
+    const c = this.cut!;
+    const R = Math.max(2, Math.round(5 / this.scale));
+    for (let i = c.layers.length - 1; i >= 0; i--) {
+      const l = c.layers[i];
+      if (l.kind !== 'draw' || !l.visible || !l.canvas) continue;
+      const x0 = Math.max(0, Math.floor(p.x - R)), y0 = Math.max(0, Math.floor(p.y - R));
+      const x1 = Math.min(c.w, Math.ceil(p.x + R)), y1 = Math.min(c.h, Math.ceil(p.y + R));
+      if (x1 <= x0 || y1 <= y0) continue;
+      const d = l.canvas.getContext('2d', { willReadFrequently: true })!.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+      let best = -1, bd = Infinity;
+      for (let y = 0; y < y1 - y0; y++) for (let x = 0; x < x1 - x0; x++) {
+        if (d[(y * (x1 - x0) + x) * 4 + 3] > 8) { const dd = Math.hypot(x0 + x - p.x, y0 + y - p.y); if (dd < bd) { bd = dd; best = y * (x1 - x0) + x; } }
+      }
+      if (best >= 0) return { layer: l, x: x0 + (best % (x1 - x0)), y: y0 + Math.floor(best / (x1 - x0)) };
+    }
+    return null;
+  }
+  /** 이어진 그림 덩어리 (2px 틈까지는 하나로) */
+  private component(a: Uint8ClampedArray, W: number, H: number, sx: number, sy: number, seen: Uint8Array) {
+    const px: number[] = [];
+    const st = [sy * W + sx];
+    seen[sy * W + sx] = 1;
+    let x0 = sx, y0 = sy, x1 = sx, y1 = sy;
+    const G = 2;
+    while (st.length) {
+      const i = st.pop()!;
+      px.push(i);
+      const x = i % W, y = (i / W) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -G; dy <= G; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= H) continue;
+        for (let dx = -G; dx <= G; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= W) continue;
+          const j = yy * W + xx;
+          if (seen[j] || a[j * 4 + 3] === 0) continue;
+          seen[j] = 1;
+          st.push(j);
+        }
+      }
+    }
+    return { px, x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  }
+  /** 레이어 안의 획 덩어리 목록 (큰 것부터) */
+  listStrokes(l: DrawLayer): { x: number; y: number; w: number; h: number; sx: number; sy: number; n: number }[] {
+    const c = this.cut;
+    if (!c || !l.canvas) return [];
+    const W = c.w, H = c.h;
+    const a = l.canvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, W, H).data;
+    const seen = new Uint8Array(W * H);
+    const out: { x: number; y: number; w: number; h: number; sx: number; sy: number; n: number }[] = [];
+    for (let i = 0; i < W * H; i++) {
+      if (seen[i] || a[i * 4 + 3] <= 8) continue;
+      const k = this.component(a, W, H, i % W, (i / W) | 0, seen);
+      if (k.px.length >= 12) out.push({ x: k.x, y: k.y, w: k.w, h: k.h, sx: i % W, sy: (i / W) | 0, n: k.px.length });
+      if (out.length >= 80) break;
+    }
+    return out.sort((p, q) => q.n - p.n);
+  }
+  /** (sx,sy)가 속한 획 덩어리를 떼어 내 옮길 수 있게 (올가미와 같은 떠 있는 선택) */
+  liftStroke(l: DrawLayer, sx: number, sy: number): boolean {
+    const c = this.cut;
+    if (!c || !l.canvas) return false;
+    if (this.float) this.lassoCommit();
+    const W = c.w, H = c.h;
+    const lg = l.canvas.getContext('2d', { willReadFrequently: true })!;
+    const before = lg.getImageData(0, 0, W, H);
+    const a = before.data;
+    if (a[(sy * W + sx) * 4 + 3] === 0) return false;
+    const k = this.component(a, W, H, sx, sy, new Uint8Array(W * H));
+    const fc = document.createElement('canvas');
+    fc.width = k.w; fc.height = k.h;
+    const fg = fc.getContext('2d')!;
+    const fd = fg.createImageData(k.w, k.h);
+    const after = new ImageData(new Uint8ClampedArray(a), W, H);
+    for (const i of k.px) {
+      const x = i % W, y = (i / W) | 0, j = ((y - k.y) * k.w + (x - k.x)) * 4;
+      for (let q = 0; q < 4; q++) fd.data[j + q] = a[i * 4 + q];
+      after.data[i * 4 + 3] = 0;
+    }
+    fg.putImageData(fd, 0, 0);
+    lg.putImageData(after, 0, 0);
+    c.activeLayerId = l.id;
+    this.selImg = null;
+    this.selText = null;
+    this.float = { layer: l, canvas: fc, x: k.x, y: k.y, w: k.w, h: k.h, rot: 0, fx: 1, fy: 1, before };
+    this.ev.lasso?.(true);
+    this.ev.change('layers');
+    this.render();
+    return true;
+  }
+  /** 글자 하나 고르기 */
+  selectTextItem(l: TextLayer, item: TextItem) {
+    const c = this.cut;
+    if (!c) return;
+    c.activeLayerId = l.id;
+    this.selImg = null;
+    this.selText = { item, layer: l };
+    this.ev.change('layers');
+    this.render();
+  }
+
   /** 그 자리에 실제로 그려진 맨 위 객체(레이어)를 고른다 */
   selectAt(p: { x: number; y: number }) {
     const c = this.cut;
@@ -1991,6 +2121,11 @@ export class Editor {
       if (!l) {
         const t = this.hitText(p);
         this.selImg = null;
+        // 펜으로 그린 획: 이어진 덩어리를 떼어 내서 바로 옮긴다
+        if (!t) {
+          const hit = this.strokeAt(p);
+          if (hit && this.liftStroke(hit.layer, hit.x, hit.y)) { this.floatDown(e, p); return; }
+        }
         if (t) {
           this.selText = t;
           c.activeLayerId = t.layer.id;

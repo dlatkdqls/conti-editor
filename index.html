@@ -100,7 +100,9 @@
       </div>
       <div id="keyGraph" class="floatwin" hidden>
         <div id="kgHead" class="row">
-          <b>📈 키 그래프</b><span id="kgName" class="dim small grow"></span>
+          <b>📈 키 그래프</b>
+          <select id="kgTarget" title="키를 볼 대상"><option value="obj">🔑 오브젝트</option><option value="cam">🎥 카메라</option></select>
+          <span id="kgName" class="dim small grow"></span>
           <select id="kgCh" title="볼 값"></select>
           <button id="kgClose" class="mini" title="닫기">✕</button>
         </div>
@@ -118,7 +120,9 @@
           <button class="mini" data-ease="0.8,0" title="들어올 때만 천천히 (멈추듯 도착)">이즈 인</button>
           <button class="mini" data-ease="0,0.8" title="나갈 때만 천천히 (천천히 출발)">이즈 아웃</button>
           <label><input id="kgAll" type="checkbox" /> 모든 키에</label>
-          <span class="dim">키·손잡이를 끌어서 고치기 · 빈 곳을 누르면 시간 이동</span>
+          <button id="kgFlat" class="mini" title="고른 키의 기울기를 0(평평)으로">기울기 0</button>
+          <label title="켜면 키 양쪽 손잡이가 같이 움직이고, 끄면 한쪽만 (Alt를 누른 채 끌면 반대로)"><input id="kgLink" type="checkbox" checked /> 양쪽 같이</label>
+          <span class="dim">키 끌기 = 시간·값 · 손잡이 가로 = 이즈 세기, 세로 = 기울기 · 빈 곳 = 시간 이동</span>
         </div>
       </div>
       <div id="canvasWrap">
@@ -172,12 +176,15 @@
             <select id="camEase" title="움직이는 방식"><option value="ease">부드럽게</option><option value="linear">일정하게</option></select>
             <button id="camSwap" title="시작 ↔ 끝 바꾸기">⇄</button>
             <button id="camDel" title="카메라 움직임 빼기">✕</button>
+            <button id="camGraphBtn" class="mini" title="카메라 키 그래프 (타이밍·이즈·기울기)">📈 그래프</button>
           </div>
           <div class="row wrap">
             <select id="camMove" title="카메라 용어로 시작·끝 프레임 만들기"></select>
             <select id="camAmt" title="세기"><option value="0.15">약하게</option><option value="0.3" selected>보통</option><option value="0.45">세게</option></select>
           </div>
           <label class="row small">📳 흔들림(핸드헬드) <input id="camShake" type="range" min="0" max="100" value="0" /></label>
+          <label class="row small" title="켜면 프레임 하나를 끌 때 두 프레임이 같이 움직입니다 (Shift를 누른 채 끌어도 됨)"><input id="camBoth" type="checkbox" /> 두 프레임 같이 옮기기</label>
+          <p class="dim small">✛ 가운데 표시를 끌면 줌 중심이 옮겨집니다. 시작·끝 타이밍은 📈 그래프나 타임라인의 🎥 표시를 끌어서.</p>
         </div>
         <div class="soundbox">
           <div class="row"><b class="small">🎞 전환</b><span id="trInfo" class="dim small grow"></span></div>
