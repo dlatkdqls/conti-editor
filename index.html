@@ -157,6 +157,7 @@
           <button id="btnRenum" class="mini" title="샷 번호를 앞에서부터 차례대로 다시 매기기">🔢 번호 정리</button>
         </div>
         <label class="row">상태 <select id="cutStatus"><option value="">미지정</option><option value="draft">초안</option><option value="fix">수정 필요</option><option value="ok">확정</option></select></label>
+        <div id="rtBox" class="row wrap small" hidden><span id="rtInfo" class="dim"></span><button id="btnRtCmp" class="mini" title="받은 리테이크 칸과 지금 그림을 나란히 또는 밀어서 비교">⇆ 전·후 비교</button></div>
         <div class="row wrap durrow">
           <label class="row">시간 <input id="cutDur" type="number" min="0" step="0.1" title="초" /> 초</label>
           <label class="row">= <input id="cutFrames" type="number" min="1" step="1" title="프레임" /> 프레임</label>
@@ -360,6 +361,8 @@
       <label><input type="radio" name="expFmt" value="pdftable" /> 📋 표 콘티 PDF (A4 세로 · 컷/그림/대사/지시/시간)</label>
       <label><input type="radio" name="expFmt" value="ddsb" /> 프로젝트 파일 (.ddsb)</label>
       <label><input type="radio" name="expFmt" value="mp4" /> 🎬 영상 MP4 (컷 시간·사운드대로)</label>
+      <label><input type="radio" name="expFmt" value="report" /> 🔁 수정 완료 보고 PDF (리테이크 받은 컷: 받은 표시 | 고친 그림)</label>
+      <label><input type="radio" name="expFmt" value="aipack" /> 🤖 AI 영상용 컷 묶음 (컷 시작·끝 그림 PNG + 프롬프트 초안)</label>
       <label class="small" id="expNotesWrap"><input id="expNotes" type="checkbox" checked /> 그림 아래에 컷 번호·대사·메모 넣기 (AI에 보낼 때 추천)</label>
     </div>
     <div class="col" id="vidOpts" hidden>
@@ -413,6 +416,9 @@
       <button id="mnNew">📄 새로 만들기 (빈 장면)</button>
       <button id="mnBackup">🕘 자동 백업에서 되살리기</button>
       <button id="mnFit">🔍 화면에 맞추기 (0)</button>
+      <button id="mnScript">📜 대본에서 대사 채우기</button>
+      <button id="mnVoice">🎙 음성 파일 한 번에 넣기 (파일 이름의 컷 번호로)</button>
+      <button id="mnBkDir">📁 폴더 자동 백업 (PC)</button>
     </div>
     <p class="dim small" id="mnInfo"></p>
     <div class="row end"><button id="mnClose">닫기</button></div>
@@ -439,6 +445,45 @@
       <label><input id="gdCenter" type="checkbox" /> 가운데 표시 · 3분할선</label>
     </div>
     <div class="row end"><button id="gdClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgRtCmp" class="wide">
+    <h3 id="rtcTitle">⇆ 전·후 비교</h3>
+    <div class="row wrap small">
+      <label><input type="radio" name="rtcMode" value="side" checked /> 나란히</label>
+      <label><input type="radio" name="rtcMode" value="wipe" /> 밀어 보기</label>
+      <select id="rtcRound"></select>
+      <input id="rtcWipe" type="range" min="0" max="100" value="50" style="flex:1" />
+    </div>
+    <div id="rtcWrap" class="rtc side">
+      <figure><figcaption id="rtcCapA">받은 칸</figcaption><img id="rtcA" alt="" /></figure>
+      <figure><figcaption>지금</figcaption><img id="rtcB" alt="" /></figure>
+    </div>
+    <div class="row end"><button id="rtcOk">✅ 확정으로</button><button id="rtcClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgScript" class="wide">
+    <h3>📜 대본에서 대사 채우기</h3>
+    <p class="dim small">대사집 형식: <code>컷 007-1 | 00:21.00 | 오리 · 연기 지시</code> 다음 줄에 대사. 컷 번호(C007)가 같은 컷에 넣습니다. 한 컷에 대사가 여러 줄이면 이어 붙이고, 그 샷의 패널 수와 줄 수가 같으면 패널마다 하나씩 넣습니다.</p>
+    <div class="row wrap"><button id="scFile">📂 대본 파일 (.txt)</button><span class="dim small">또는 아래에 붙여 넣기</span></div>
+    <textarea id="scText" rows="10" style="width:100%" spellcheck="false"></textarea>
+    <div class="col small">
+      <label><input id="scSpeaker" type="checkbox" checked /> 대사 앞에 캐릭터 이름 붙이기 (오리: …)</label>
+      <label><input id="scDir" type="checkbox" checked /> 연기 지시는 메모에 넣기 ([연기] …)</label>
+      <label><input id="scOver" type="checkbox" /> 이미 대사가 있는 컷도 바꾸기</label>
+    </div>
+    <p id="scPreview" class="small"></p>
+    <div class="row end"><button id="scApply" class="accent">채우기</button><button id="scClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgVoice">
+    <h3>🎙 음성 파일 한 번에 넣기</h3>
+    <p class="dim small">파일 이름의 컷 번호(C007, 컷007, 007-1 …)로 컷을 찾아 컷 사운드로 넣습니다. 한 컷에 여러 파일(007-1, 007-2)이면 첫 파일은 컷 사운드, 나머지는 그 컷 자리의 사운드 트랙에 차례로 놓습니다.</p>
+    <div class="col small">
+      <label><input id="voFit" type="checkbox" checked /> 음성보다 짧은 컷은 늘리기 (끝에 0.5초 여유)</label>
+      <label><input id="voReplace" type="checkbox" /> 이미 사운드가 있는 컷도 바꾸기</label>
+    </div>
+    <div class="row end"><button id="voPick" class="accent">🎙 음성 파일 고르기</button><button id="voClose">닫기</button></div>
   </dialog>
 
   <dialog id="dlgBackup">
@@ -538,6 +583,8 @@
 
   <input id="fileImages" type="file" accept="image/*,.pdf,application/pdf" multiple hidden />
   <input id="fileRetake" type="file" accept=".pdf,application/pdf" multiple hidden />
+  <input id="fileScript" type="file" accept=".txt,.md,text/plain" hidden />
+  <input id="fileVoice" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac" multiple hidden />
   <input id="fileInsert" type="file" accept="image/*" multiple hidden />
   <input id="fileSound" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac" hidden />
   <input id="fileProject" type="file" accept=".ddsb,.zip,application/zip,application/octet-stream" hidden />

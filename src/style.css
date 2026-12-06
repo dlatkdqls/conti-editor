@@ -256,3 +256,14 @@ dialog .col button { text-align: left; }
 .marq { position: absolute; border: 1px dashed #4b8cf5; background: #4b8cf522; z-index: 20; pointer-events: none; }
 .tlb { transition: left 0.08s; }
 .tlb.dragging { transition: none; }
+
+/* 리테이크 전·후 비교 */
+dialog.wide { width: min(1100px, 94vw); }
+.rtc { position: relative; display: flex; gap: 8px; margin: 8px 0; }
+.rtc figure { margin: 0; flex: 1; min-width: 0; }
+.rtc figcaption { font-size: 12px; opacity: .7; margin-bottom: 2px; }
+.rtc img { width: 100%; display: block; background: #fff; border: 1px solid #444; }
+.rtc.wipe { display: block; }
+.rtc.wipe figure + figure { position: absolute; inset: 0; }
+.rtc.wipe figure + figure figcaption { text-align: right; }
+.rtc.wipe figure + figure img { clip-path: inset(0 0 0 var(--wipe, 50%)); }

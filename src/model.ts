@@ -39,6 +39,10 @@ export interface ImageLayer extends LayerBase {
   rot: number; // 라디안, 가운데 기준
   /** 리테이크 표시: 편집 화면에서만 보이고 내보내기·영상·재생에는 빠진다 */
   note?: boolean;
+  /** mark = 달라진 곳만, page = 받은 칸 전체 */
+  noteKind?: 'mark' | 'page';
+  /** 리테이크 회차 (R1, R2 …) */
+  noteR?: number;
   keys?: ObjKey[]; // 움직임 키 (컷 안 시간, 초)
   kease?: 'ease' | 'linear';
 }
@@ -119,7 +123,13 @@ export interface Cut {
   status: CutStatus; // 진행 상태
   /** 화면 표시용 이름 (같은 샷의 패널이면 C001-2). 저장하지 않고 그때그때 계산 */
   tag: string;
+  /** 받은 리테이크 기록 (회차마다 하나) */
+  retakes?: RetakeRec[];
 }
+
+/** 리테이크 한 회차: r = 회차, marked = 그림에 표시가 있었는지, notes = 옮긴 댓글 */
+export interface RetakeRec { r: number; date: string; file: string; marked: boolean; notes: string[] }
+
 
 /** 카메라 프레임: 가운데(x,y)와 폭(w), 높이는 컷 비율대로 (컷 좌표) */
 export interface CamRect { x: number; y: number; w: number }

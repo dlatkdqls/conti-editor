@@ -1,6 +1,6 @@
 // 내보내기: 컷 PNG, 콘티 시트 PDF, 메모 글
-import { camMoveShort, STATUS_LABEL, transText, verTag, type Cut, type Project } from './model';
-import { compositeAnnotated, compositeCut, drawCamOverlay, FONT, wrapLines, type Bg } from './render';
+import { camAt, camMoveShort, CAM_MOVES, STATUS_LABEL, transText, verTag, type CamMove, type Cut, type ImageLayer, type Project } from './model';
+import { bitmap, compositeAnnotated, compositeCut, drawCamOverlay, FONT, wrapLines, type Bg } from './render';
 import { canvasToBlob } from './storage';
 import { buildPdf, type PdfCutRect, type PdfPage } from './pdf';
 
@@ -186,6 +186,177 @@ export async function exportPdfTable(p: Project, cuts: Cut[], progress: (i: numb
     pages.push({ jpeg: await jpegBytes(pc), pxW: pc.width, pxH: pc.height, ptW: A4P.ptW, ptH: A4P.ptH, cuts: rects });
   }
   return new File([buildPdf(pages, 'table', bg)], `${baseName(p)}_표콘티.pdf`, { type: 'application/pdf' });
+}
+
+/** 이 컷이 받은 가장 최근 리테이크 칸 (받은 그대로) */
+export function lastRetakePage(c: Cut): ImageLayer | null {
+  const ls = c.layers.filter((l): l is ImageLayer => l.kind === 'image' && !!l.note && (l.noteKind === 'page' || /칸/.test(l.name)));
+  ls.sort((a, b) => (a.noteR || 0) - (b.noteR || 0));
+  return ls[ls.length - 1] || null;
+}
+
+/** 수정 완료 보고 PDF: 리테이크를 받은 컷만, [컷 | 받은 표시 | 고친 그림 | 지적·메모]. 다음 회차도 이 PDF로 받을 수 있다 */
+export async function exportRetakeReport(p: Project, cuts: Cut[], progress: (i: number) => void, bg: Bg = 'base'): Promise<File> {
+  const list = cuts.filter((c) => c.retakes?.length);
+  if (!list.length) throw new Error('리테이크를 받은 컷이 없습니다. 먼저 📂 불러오기 → 📄 리테이크 PDF를 넣어 주세요.');
+  const round = Math.max(...list.map((c) => Math.max(...c.retakes!.map((r) => r.r))));
+  const ROWS = 3;
+  const pages: PdfPage[] = [];
+  const total = Math.ceil(list.length / ROWS);
+  const m = 46, headH = 64, colH = 40;
+  const cols = [{ t: '컷', w: 110 }, { t: '받은 표시', w: 440 }, { t: '고친 그림', w: 440 }, { t: '지적 · 메모', w: 230 }];
+  for (let pi = 0; pi < total; pi++) {
+    progress(pi * ROWS);
+    const pc = document.createElement('canvas');
+    pc.width = A4P.pxW;
+    pc.height = A4P.pxH;
+    const g = pc.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, pc.width, pc.height);
+    g.textBaseline = 'top';
+    g.fillStyle = '#222';
+    g.font = `bold 26px ${FONT}`;
+    g.fillText(`${baseName(p)} · 수정 완료 보고 (R${round}까지)`, m, m);
+    g.font = `18px ${FONT}`;
+    g.fillStyle = '#888';
+    const pn = `${pi + 1} / ${total}`;
+    g.fillText(pn, pc.width - m - g.measureText(pn).width, m + 6);
+    const tableW = pc.width - m * 2;
+    const k = tableW / cols.reduce((t, c) => t + c.w, 0);
+    const xs: number[] = [];
+    let x = m;
+    for (const c of cols) { xs.push(x); x += c.w * k; }
+    const top = m + headH;
+    const rowH = (pc.height - top - colH - m) / ROWS;
+    g.fillStyle = '#f4f1ec';
+    g.fillRect(m, top, tableW, colH);
+    g.fillStyle = '#333';
+    g.font = `bold 18px ${FONT}`;
+    cols.forEach((c, i) => g.fillText(c.t, xs[i] + 8, top + 11));
+    const slice = list.slice(pi * ROWS, pi * ROWS + ROWS);
+    const rects: PdfCutRect[] = [];
+    for (let r = 0; r < slice.length; r++) {
+      const c = slice[r];
+      const y = top + colH + r * rowH;
+      const last = c.retakes![c.retakes!.length - 1];
+      g.fillStyle = '#111';
+      g.font = `bold 22px ${FONT}`;
+      g.fillText(c.tag || c.no, xs[0] + 8, y + 10);
+      g.font = `15px ${FONT}`;
+      g.fillStyle = c.status === 'ok' ? '#2e7d32' : c.status === 'fix' ? '#d84315' : '#666';
+      if (c.status) g.fillText(STATUS_LABEL[c.status], xs[0] + 8, y + 42);
+      g.fillStyle = '#777';
+      g.fillText(c.retakes!.map((x) => 'R' + x.r).join(' · '), xs[0] + 8, y + 64);
+      const cw = cols[1].w * k - 16, ch = rowH - 40;
+      const fit = (w: number, h: number, col: number) => {
+        const s = Math.min(cw / w, ch / h);
+        return { iw: w * s, ih: h * s, ix: xs[col] + 8 + (cw - w * s) / 2, iy: y + 30 + (ch - h * s) / 2 };
+      };
+      // 받은 표시
+      g.font = `14px ${FONT}`;
+      g.fillStyle = '#d84315';
+      g.fillText(`R${last.r} · ${last.date}`, xs[1] + 8, y + 8);
+      const pl = lastRetakePage(c);
+      if (pl) {
+        const b = await bitmap(pl.blob);
+        const f = fit(c.w, c.h, 1);
+        g.drawImage(b, f.ix, f.iy, f.iw, f.ih);
+        g.strokeStyle = '#bbb'; g.lineWidth = 1; g.strokeRect(f.ix, f.iy, f.iw, f.ih);
+      }
+      // 고친 그림 (다음 회차 표시는 여기에 받는다)
+      g.fillStyle = '#2e7d32';
+      g.fillText('지금', xs[2] + 8, y + 8);
+      const img = await compositeCut(c, 1100, bg);
+      const f = fit(img.width, img.height, 2);
+      g.drawImage(img, f.ix, f.iy, f.iw, f.ih);
+      rects.push({ id: c.id, no: c.no, tag: c.tag || c.no, x: f.ix / pc.width, y: f.iy / pc.height, w: f.iw / pc.width, h: f.ih / pc.height });
+      g.save(); g.translate(f.ix, f.iy); drawCamOverlay(g, c, f.iw / c.w); g.restore();
+      g.strokeStyle = '#bbb'; g.lineWidth = 1; g.strokeRect(f.ix, f.iy, f.iw, f.ih);
+      // 지적·메모
+      g.font = `16px ${FONT}`;
+      const lines: { t: string; c: string }[] = [];
+      for (const n of last.notes) wrapLines(g, '• ' + n, cols[3].w * k - 16).forEach((t) => lines.push({ t, c: '#d84315' }));
+      const own = c.memo.split('\n').filter((l) => l.trim() && !/^\[R\d+\]/.test(l)).join(' ');
+      if (own) wrapLines(g, own, cols[3].w * k - 16).forEach((t) => lines.push({ t, c: '#333' }));
+      const max = Math.floor((rowH - 16) / 21);
+      lines.slice(0, max).forEach((l, i) => { g.fillStyle = l.c; g.fillText(i === max - 1 && lines.length > max ? l.t.slice(0, -1) + '…' : l.t, xs[3] + 8, y + 10 + i * 21); });
+    }
+    g.strokeStyle = '#999';
+    g.lineWidth = 1.5;
+    const bottom = top + colH + rowH * ROWS;
+    g.strokeRect(m, top, tableW, bottom - top);
+    for (let i = 1; i < xs.length; i++) { g.beginPath(); g.moveTo(xs[i], top); g.lineTo(xs[i], bottom); g.stroke(); }
+    for (let r = 0; r <= ROWS; r++) { const y = top + colH + r * rowH; g.beginPath(); g.moveTo(m, y); g.lineTo(m + tableW, y); g.stroke(); }
+    pages.push({ jpeg: await jpegBytes(pc), pxW: pc.width, pxH: pc.height, ptW: A4P.ptW, ptH: A4P.ptH, cuts: rects });
+  }
+  return new File([buildPdf(pages, 'report', bg)], `${baseName(p)}_수정보고_R${round}.pdf`, { type: 'application/pdf' });
+}
+
+/** 카메라 움직임을 AI 영상 프롬프트용 영어로 */
+const CAM_EN: Record<CamMove, string> = {
+  custom: 'camera moves from the start frame to the end frame', fix: 'static camera, no camera movement',
+  zoomIn: 'slow zoom in', zoomOut: 'slow zoom out', truckIn: 'dolly in', truckOut: 'dolly out',
+  panL: 'pan left', panR: 'pan right', tiltUp: 'tilt up', tiltDown: 'tilt down',
+  trackL: 'tracking shot moving left', trackR: 'tracking shot moving right', boomUp: 'crane up', boomDown: 'crane down',
+};
+export function camEnglish(c: Cut): string {
+  if (!c.cam) return 'static camera, no camera movement';
+  return (CAM_EN[c.cam.move || 'custom'] || CAM_EN.custom) + (c.cam.shake ? ', subtle handheld shake' : '');
+}
+
+/** 카메라가 보는 부분만 잘라 컷 크기로 */
+async function camCrop(c: Cut, k: number, bg: Bg): Promise<HTMLCanvasElement> {
+  const full = await compositeCut(c, 0, bg);
+  const r = camAt(c, k);
+  const out = document.createElement('canvas');
+  out.width = c.w;
+  out.height = c.h;
+  const g = out.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.w, c.h);
+  g.drawImage(full, r.x, r.y, r.w, r.h, 0, 0, c.w, c.h);
+  return out;
+}
+
+const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+/** AI 영상용 컷 묶음: 컷마다 시작(·끝) 그림 PNG + 프롬프트 초안 txt·csv */
+export async function exportAiPack(p: Project, cuts: Cut[], fps: number, progress: (i: number) => void, bg: Bg = 'base'): Promise<File[]> {
+  const name = baseName(p);
+  const out: File[] = [];
+  const txt: string[] = [`[${name}] AI 영상용 컷 묶음 (${cuts.length}컷, ${fps}fps)`, '프롬프트는 초안입니다. 동작·메모(한국어)는 영어로 다듬어 붙이세요.', ''];
+  const rows = [['순번', '샷', '시작 그림', '끝 그림', '길이(초)', '프레임 수', '카메라(EN)', '카메라', '프롬프트 초안(EN)', '대사', '동작·메모'].map(csvCell).join(',')];
+  for (let i = 0; i < cuts.length; i++) {
+    progress(i);
+    const c = cuts[i];
+    const tag = c.tag || c.no;
+    const moving = !!c.cam && c.cam.move !== 'fix';
+    const a = moving ? await camCrop(c, 0, bg) : c.cam ? await camCrop(c, 0, bg) : await compositeCut(c, 0, bg);
+    const fa = `${name}_${tag}${moving ? '_시작' : ''}.png`;
+    out.push(new File([await canvasToBlob(a)], fa, { type: 'image/png' }));
+    let fb = '';
+    if (moving) {
+      fb = `${name}_${tag}_끝.png`;
+      out.push(new File([await canvasToBlob(await camCrop(c, 1, bg))], fb, { type: 'image/png' }));
+    }
+    const dur = Math.round(c.duration * 100) / 100;
+    const cam = camEnglish(c);
+    const memo = c.memo.split('\n').filter((l) => l.trim() && !/^\[R\d+\]/.test(l)).join(' / ');
+    const prompt = `2D hand-drawn picture-book animation for young children. Keep the characters, colors and composition of the input image. ${cam[0].toUpperCase() + cam.slice(1)}.${moving ? ' End on the end frame.' : ''} About ${dur} seconds.`;
+    txt.push(`■ ${tag}  (${dur}초 · ${Math.round(c.duration * fps)}f)`);
+    txt.push(`시작 그림: ${fa}`);
+    if (fb) txt.push(`끝 그림: ${fb}`);
+    txt.push(`카메라: ${c.cam ? camMoveShort(c.cam.move) || '직접' : '고정'} / ${cam}`);
+    if (transText(c)) txt.push(`전환: ${transText(c)}`);
+    txt.push(`prompt: ${prompt}`);
+    if (memo) txt.push(`동작·메모: ${memo}`);
+    if (c.dialogue.trim()) txt.push(`대사: ${c.dialogue.trim().replace(/\n/g, ' / ')}`);
+    txt.push('');
+    rows.push([i + 1, tag, fa, fb, dur.toFixed(2), Math.round(c.duration * fps), cam, c.cam ? CAM_MOVES[c.cam.move || 'custom'] : '고정', prompt, c.dialogue.trim(), memo].map(csvCell).join(','));
+  }
+  out.push(new File([txt.join('\r\n')], `${name}_AI프롬프트.txt`, { type: 'text/plain' }));
+  out.push(new File(['﻿' + rows.join('\r\n') + '\r\n'], `${name}_AI프롬프트.csv`, { type: 'text/csv' }));
+  return out;
 }
 
 export function notesText(p: Project, cuts: Cut[]): string {

@@ -66,12 +66,12 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     thumb: ref(c.id + '.thumb', c.thumb),
     baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
     memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified, persp: c.persp || null,
-    cam: c.cam || null, tin: c.tin || null, tout: c.tout || null, status: c.status || '',
+    cam: c.cam || null, tin: c.tin || null, tout: c.tout || null, status: c.status || '', retakes: c.retakes || [],
     layers: c.layers.map((l) =>
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.layer', l.blob) }
         : l.kind === 'image'
-          ? { id: l.id, kind: 'image', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.img', l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, keys: l.keys || [], kease: l.kease || 'ease', note: !!l.note }
+          ? { id: l.id, kind: 'image', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.img', l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, keys: l.keys || [], kease: l.kease || 'ease', note: !!l.note, noteKind: l.noteKind, noteR: l.noteR }
           : { id: l.id, kind: 'text', name: l.name, visible: l.visible, opacity: l.opacity, items: l.items },
     ),
   }));
@@ -96,7 +96,7 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: l.blob ? getBlob(l.blob) : null, canvas: null, rev: 0, savedRev: 0 }
         : l.kind === 'image'
-          ? (l.blob && getBlob(l.blob) ? { id: l.id, kind: 'image', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: getBlob(l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot || 0, keys: Array.isArray(l.keys) ? l.keys : [], kease: l.kease === 'linear' ? 'linear' : 'ease', note: !!l.note } : null)
+          ? (l.blob && getBlob(l.blob) ? { id: l.id, kind: 'image', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: getBlob(l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot || 0, keys: Array.isArray(l.keys) ? l.keys : [], kease: l.kease === 'linear' ? 'linear' : 'ease', note: !!l.note, noteKind: l.noteKind, noteR: l.noteR } : null)
           : { id: l.id, kind: 'text', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, items: l.items || [] },
     ).filter(Boolean);
     const thumb = c.thumb ? getBlob(c.thumb) : null;
@@ -114,6 +114,7 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
       tin: c.tin && c.tin.k ? c.tin : null,
       tout: c.tout && c.tout.k ? c.tout : null,
       status: ['draft', 'fix', 'ok'].includes(c.status) ? c.status : '',
+      retakes: Array.isArray(c.retakes) ? c.retakes : [],
       tag: c.no,
     } as Cut;
   });

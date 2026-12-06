@@ -23,15 +23,27 @@ export interface RetakeResult {
 // 내보낼 때와 같은 배율 (150dpi)
 const DPI_SCALE = 150 / 72;
 // 내보낼 때 컷 그림을 만든 크기
-const SRC_W: Record<string, number> = { sheet6: 1400, sheet1: 1400, table: 1100 };
+const SRC_W: Record<string, number> = { sheet6: 1400, sheet1: 1400, table: 1100, report: 1100 };
 
-export async function importRetakePdf(file: File, p: Project, startIdx: number, progress: (s: string) => void): Promise<RetakeResult> {
+/** 다음 리테이크 회차 = 지금까지 받은 가장 큰 회차 + 1 */
+export const nextRound = (p: Project): number => 1 + Math.max(0, ...p.cuts.flatMap((c) => (c.retakes || []).map((r) => r.r)));
+
+export async function importRetakePdf(file: File, p: Project, startIdx: number, round: number, progress: (s: string) => void): Promise<RetakeResult> {
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
   const meta = await doc.getMetadata().catch(() => null);
   const map = readMap((meta?.info as { Keywords?: string } | undefined)?.Keywords);
   const res: RetakeResult = { pages: doc.numPages, matched: 0, marked: 0, notes: 0, noMap: !map, missing: [], touched: [] };
   const label = file.name.replace(/\.pdf$/i, '');
   const done = new Set<Cut>();
+  const R = `R${round}`;
+  const date = new Date().toLocaleDateString('sv-SE'); // 내 시간대 기준 YYYY-MM-DD
+  const rec = (c: Cut, marked: boolean, note?: string) => {
+    c.retakes = c.retakes || [];
+    let r = c.retakes.find((x) => x.r === round);
+    if (!r) { r = { r: round, date, file: file.name, marked: false, notes: [] }; c.retakes.push(r); }
+    r.marked ||= marked;
+    if (note && !r.notes.includes(note)) r.notes.push(note);
+  };
 
   for (let pi = 0; pi < doc.numPages; pi++) {
     progress(`PDF 읽는 중… ${pi + 1}/${doc.numPages}쪽`);
@@ -63,8 +75,10 @@ export async function importRetakePdf(file: File, p: Project, startIdx: number, 
       if (!c) { res.missing.push(`${pi + 1}쪽`); continue; }
       const blob = await canvasToBlob(pc, 'image/jpeg', 0.9);
       const s = Math.min(c.w / W, c.h / H);
-      addNote(c, blob, (c.w - W * s) / 2, (c.h - H * s) / 2, W * s, H * s, `📄 리테이크 ${pi + 1}쪽 (${label})`, 0.6, true);
-      for (const m of comments) if (addMemo(c, m.text)) res.notes++;
+      hideOldNotes(c);
+      addNote(c, blob, (c.w - W * s) / 2, (c.h - H * s) / 2, W * s, H * s, `📄 ${R} ${pi + 1}쪽 (${label})`, 0.6, true, 'page', round);
+      rec(c, true);
+      for (const m of comments) { rec(c, true, m.text); if (addMemo(c, m.text, R)) res.notes++; }
       res.matched++;
       res.touched.push(c);
       continue;
@@ -95,28 +109,30 @@ export async function importRetakePdf(file: File, p: Project, startIdx: number, 
       const a = pg.getImageData(x0, y0, cw, ch);
       const b = rg.getImageData(x0, y0, cw, ch);
       const { canvas: marks, ratio } = diffMarks(a, b);
-      // 칸 전체(원본 그대로)도 숨겨서 넣어 둔다
-      const crop = document.createElement('canvas');
-      crop.width = cw; crop.height = ch;
-      crop.getContext('2d')!.putImageData(a, 0, 0);
-      hideOldNotes(c);
-      addNote(c, await canvasToBlob(crop, 'image/jpeg', 0.9), 0, 0, c.w, c.h, `📄 리테이크 칸 전체 (${label})`, 1, false);
-      let hasMarks = ratio > 0.0004;
-      if (ratio > 0.35) {
-        // 거의 다 달라졌다 = 자리가 어긋났거나 그림을 많이 고친 뒤. 칸 전체를 반투명으로 보여 준다
-        const L = c.layers[c.layers.length - 1] as ImageLayer;
-        L.visible = true;
-        L.opacity = 0.5;
-        hasMarks = true;
-      } else if (hasMarks) {
-        addNote(c, await canvasToBlob(marks), 0, 0, c.w, c.h, `📄 리테이크 표시 (${label})`, 1, true);
+      // 이 칸 안(가장 가까운 칸)의 댓글
+      const mine = comments.filter((m) => found.filter((f) => f.c).reduce((best, f) => (dist(m, f.r) < dist(m, best.r) ? f : best), found.find((f) => f.c)!).r === r);
+      const drawn = ratio > 0.0004;
+      // 표시도 댓글도 없는 컷은 그대로 둔다 (앞 회차 표시도 건드리지 않음)
+      if (drawn || mine.length) {
+        hideOldNotes(c);
+        // 칸 전체(받은 그대로)는 숨겨서 넣어 둔다 — ⇆ 전·후 비교에 쓴다
+        const crop = document.createElement('canvas');
+        crop.width = cw; crop.height = ch;
+        crop.getContext('2d')!.putImageData(a, 0, 0);
+        addNote(c, await canvasToBlob(crop, 'image/jpeg', 0.9), 0, 0, c.w, c.h, `📄 ${R} 받은 칸 (${label})`, 1, false, 'page', round);
+        if (ratio > 0.35) {
+          // 거의 다 달라졌다 = 자리가 어긋났거나 그림을 많이 고친 뒤. 칸 전체를 반투명으로 보여 준다
+          const L = c.layers[c.layers.length - 1] as ImageLayer;
+          L.visible = true;
+          L.opacity = 0.5;
+        } else if (drawn) {
+          addNote(c, await canvasToBlob(marks), 0, 0, c.w, c.h, `📄 ${R} 표시 (${label})`, 1, true, 'mark', round);
+        }
+        for (const m of mine) { rec(c, drawn, m.text); if (addMemo(c, m.text, R)) res.notes++; }
+        rec(c, drawn);
+        c.status = 'fix';
+        res.marked++;
       }
-      // 이 칸 안(가장 가까운 칸)의 댓글을 메모로
-      for (const m of comments) {
-        const near = found.filter((f) => f.c).reduce((best, f) => (dist(m, f.r) < dist(m, best.r) ? f : best), found.find((f) => f.c)!);
-        if (near.r === r && addMemo(c, m.text)) { res.notes++; hasMarks = true; }
-      }
-      if (hasMarks) { c.status = 'fix'; res.marked++; }
       if (!done.has(c)) { done.add(c); res.touched.push(c); res.matched++; }
     }
   }
@@ -138,16 +154,18 @@ function hideOldNotes(c: Cut) {
   for (const l of c.layers) if (l.kind === 'image' && l.note) l.visible = false;
 }
 
-function addNote(c: Cut, blob: Blob, x: number, y: number, w: number, h: number, name: string, opacity: number, visible: boolean) {
+function addNote(c: Cut, blob: Blob, x: number, y: number, w: number, h: number, name: string, opacity: number, visible: boolean, kind: 'mark' | 'page', round: number) {
   const l = newImageLayer(blob, x, y, w, h, name);
   l.note = true;
+  l.noteKind = kind;
+  l.noteR = round;
   l.opacity = opacity;
   l.visible = visible;
   c.layers.push(l);
 }
 
-function addMemo(c: Cut, text: string): boolean {
-  const line = `[리테이크] ${text}`;
+function addMemo(c: Cut, text: string, R: string): boolean {
+  const line = `[${R}] ${text}`;
   if (c.memo.includes(line)) return false;
   c.memo = c.memo.trim() ? `${c.memo.trim()}\n${line}` : line;
   return true;
