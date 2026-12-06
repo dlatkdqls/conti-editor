@@ -198,3 +198,37 @@ function diffMarks(a: ImageData, b: ImageData): { canvas: HTMLCanvasElement; rat
   cv.getContext('2d')!.putImageData(out, 0, 0);
   return { canvas: cv, ratio: n / (w * h) };
 }
+
+/** 이 앱에서 내보낸 PDF인지 (컷 자리 정보가 있는지) */
+export async function pdfHasMap(file: File): Promise<boolean> {
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+  const meta = await doc.getMetadata().catch(() => null);
+  const ok = !!readMap((meta?.info as { Keywords?: string } | undefined)?.Keywords);
+  await doc.destroy();
+  return ok;
+}
+
+/** 일반 PDF: 쪽마다 그림 한 장 (긴 변 maxSide px, 흰 바탕) */
+export async function pdfToImages(file: File, maxSide: number, progress: (s: string) => void): Promise<File[]> {
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+  const out: File[] = [];
+  const wd = String(doc.numPages).length < 3 ? 3 : String(doc.numPages).length;
+  for (let i = 1; i <= doc.numPages; i++) {
+    progress(`PDF 쪽 그리는 중… ${i}/${doc.numPages}쪽`);
+    const page = await doc.getPage(i);
+    const v1 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: maxSide / Math.max(v1.width, v1.height) });
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(vp.width);
+    cv.height = Math.round(vp.height);
+    const g = cv.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    // 이름에 컷 번호처럼 보이는 글자가 없게 (쪽 순서대로 지금 컷 뒤에 새 컷으로 들어간다)
+    out.push(new File([await canvasToBlob(cv, 'image/jpeg', 0.92)], `쪽${String(i).padStart(wd, '0')} (${file.name.replace(/\.pdf$/i, '').replace(/c(?=\d)/gi, 'c-')}).jpg`, { type: 'image/jpeg' }));
+    page.cleanup();
+  }
+  await doc.destroy();
+  return out;
+}

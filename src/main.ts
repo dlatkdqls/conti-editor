@@ -2726,11 +2726,46 @@ async function importMixed(files: File[]) {
     if (!(await startFreshIfAsked())) return;
     await guard('이미지 불러오는 중…', () => importFiles(imgs, impTarget()));
   }
-  if (pdfs.length) await importRetake(pdfs);
+  if (pdfs.length) {
+    // 이 앱에서 내보낸 PDF = 리테이크, 아니면 쪽마다 새 컷으로 넣을지 묻는다
+    const { pdfHasMap } = await import('./retake');
+    const back: File[] = [], plain: File[] = [];
+    for (const f of pdfs) ((await pdfHasMap(f).catch(() => false)) ? back : plain).push(f);
+    if (back.length) await importRetake(back);
+    if (plain.length) {
+      if (confirm(`${plain.map((f) => f.name).join(', ')}
+
+이 앱에서 내보낸 PDF가 아닙니다.
+확인 = 쪽마다 새 컷 그림으로 넣기
+취소 = 리테이크 표시로 지금 컷부터 얹기`)) await importPdfPages(plain);
+      else await importRetake(plain);
+    }
+  }
   if (auds.length) await guard('음성 읽는 중…', () => importVoices(auds));
   if (vids.length) await guard('영상 읽는 중…', () => importTakes(vids));
 }
 $('impRetake').addEventListener('click', () => $('fileRetake').click());
+$('impPdf').addEventListener('click', () => $('filePdf').click());
+$<HTMLInputElement>('filePdf').addEventListener('change', async (e) => {
+  const inp = e.target as HTMLInputElement;
+  const files = [...(inp.files || [])].filter(isPdf);
+  inp.value = '';
+  if (!files.length) return;
+  dlgImport.close();
+  await importPdfPages(files);
+});
+/** 일반 PDF(다른 프로그램 콘티·스캔 등): 쪽마다 새 컷 그림으로, 지금 컷 뒤에 차례로 */
+async function importPdfPages(files: File[]) {
+  if (!(await startFreshIfAsked())) return;
+  await guard('PDF 여는 중…', async () => {
+    const { pdfToImages } = await import('./retake');
+    const imgs: File[] = [];
+    for (const f of files) imgs.push(...(await pdfToImages(f, MAX_CUT, (m) => busy(true, `${f.name}: ${m}`))));
+    if (!imgs.length) { toast('PDF에 쪽이 없습니다'); return; }
+    if (!project.cuts.length && files.length === 1) project.name = files[0].name.replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\s]+/g, '_') || project.name;
+    await importFiles(imgs, impTarget());
+  });
+}
 $<HTMLInputElement>('fileRetake').addEventListener('change', async (e) => {
   const inp = e.target as HTMLInputElement;
   const files = [...(inp.files || [])].filter(isPdf);
