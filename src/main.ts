@@ -1283,6 +1283,27 @@ $<HTMLInputElement>('optShape').addEventListener('change', (e) => {
   editor.autoShape = (e.target as HTMLInputElement).checked;
   localStorage.setItem('autoShape', editor.autoShape ? '1' : '0');
 });
+/* 곡선 정리 (툴바 〰 · 설정 창) */
+function renderCurve() {
+  $('btnCurve').classList.toggle('on', editor.curveOn);
+  $<HTMLInputElement>('optCurve').checked = editor.curveOn;
+  $<HTMLInputElement>('optCurveK').value = String(editor.curveK);
+  $('optCurveKV').textContent = String(editor.curveK);
+}
+function setCurve(on: boolean, say = false) {
+  editor.curveOn = on;
+  localStorage.setItem('curveOn', on ? '1' : '0');
+  renderCurve();
+  if (say) toast(on ? `〰 곡선 정리 켬 (세기 ${editor.curveK}): 펜을 떼면 매끈하게` : '〰 곡선 정리 끔: 그린 그대로', 2000);
+}
+$('btnCurve').addEventListener('click', () => setCurve(!editor.curveOn, true));
+$<HTMLInputElement>('optCurve').addEventListener('change', (e) => setCurve((e.target as HTMLInputElement).checked));
+$<HTMLInputElement>('optCurveK').addEventListener('input', (e) => {
+  editor.curveK = +(e.target as HTMLInputElement).value;
+  localStorage.setItem('curveK', String(editor.curveK));
+  renderCurve();
+});
+renderCurve();
 $('optClose').addEventListener('click', () => dlgPenOpt.close());
 $('optReset').addEventListener('click', () => {
   for (const [, key] of penOpts) { editor[key] = 0; localStorage.setItem(key, '0'); }

@@ -19,7 +19,8 @@
       <button data-tool="select" class="tool" title="선택: 이미지 옮기기·크기·회전 (V)">👆<span class="lbl"> 선택</span></button>
       <button data-tool="pen" class="tool on" title="펜 (P)">✏️<span class="lbl"> 펜</span></button>
       <select id="brushKind" title="붓 종류 (고르면 펜으로 바뀜)"></select>
-      <button id="btnPenOpt" class="icon" title="펜 설정: 시작·끝 굵기, 손떨림 보정">⚙</button>
+      <button id="btnPenOpt" class="icon" title="펜 설정: 시작·끝 굵기, 손떨림 보정, 곡선 정리 세기">⚙</button>
+      <button id="btnCurve" class="icon" title="곡선 정리: 펜을 떼면 웨이브·곡선을 매끈하게 (켜면 파랑, 세기는 ⚙)">〰</button>
       <button data-tool="eraser" class="tool" title="지우개 (E)">🧽<span class="lbl"> 지우개</span></button>
       <button data-tool="text" class="tool" title="글자 (T)">🔤<span class="lbl"> 글자</span></button>
       <button data-tool="hand" class="tool" title="화면 이동 (H)">✋<span class="lbl"> 이동</span></button>
@@ -606,6 +607,9 @@
       <label><input type="radio" name="penTip" value="round" /> ● 둥글게</label>
       <label><input type="radio" name="penTip" value="square" /> ■ 네모나게</label>
     </div>
+    <label class="small"><input id="optCurve" type="checkbox" /> <b>〰 곡선 정리</b> — 펜을 떼면 손떨림을 걷어 내고 웨이브·곡선을 매끈하게 (툴바 〰 버튼으로도 켜고 끔)</label>
+    <label class="col small">곡선 정리 세기 <span class="dim">(1 = 살짝 · 10 = 크게 단순하게)</span>
+      <span class="row"><input id="optCurveK" type="range" min="1" max="10" /><b id="optCurveKV"></b></span></label>
     <label class="small"><input id="optShape" type="checkbox" /> <b>멈추면 모양 만들기</b> — 펜을 떼지 않고 잠깐 멈추면 직선·원·타원·세모·네모로 정리</label>
     <p class="dim small">형광펜·연필·수채화는 시작·끝 굵기 대신 일정한 굵기로 그립니다.</p>
     <div class="row end"><button id="optReset">기본값</button><button id="optClose" class="primary">닫기</button></div>

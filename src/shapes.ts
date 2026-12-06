@@ -188,3 +188,41 @@ export function outline(s: Shape, step: number): P2[] {
   }
   return out;
 }
+
+/**
+ * 곡선 정리: 손떨림을 걷어 내고 매끈한 곡선으로 (웨이브·물결 모양은 살린다)
+ * 1) 허용 오차 eps 안의 떨림을 버리며 점을 줄이고(RDP) — 물결 꼭대기·골은 남는다
+ * 2) 남은 점을 지나는 매끈한 곡선(centripetal Catmull-Rom)으로 다시 잇는다
+ * 양 끝은 그대로. step 간격으로 촘촘히 돌려준다
+ */
+export function cleanCurve(pts: P2[], eps: number, step: number): P2[] {
+  const key = rdp(pts, eps);
+  if (key.length < 2) return pts.slice();
+  if (key.length === 2) {
+    const [a, b] = key, n = Math.max(1, Math.ceil(dist(a, b) / step));
+    return Array.from({ length: n + 1 }, (_, k) => ({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n }));
+  }
+  const P = [
+    { x: 2 * key[0].x - key[1].x, y: 2 * key[0].y - key[1].y },
+    ...key,
+    { x: 2 * key[key.length - 1].x - key[key.length - 2].x, y: 2 * key[key.length - 1].y - key[key.length - 2].y },
+  ];
+  const out: P2[] = [key[0]];
+  for (let i = 1; i + 2 < P.length; i++) {
+    const p0 = P[i - 1], p1 = P[i], p2 = P[i + 1], p3 = P[i + 2];
+    const t01 = Math.sqrt(dist(p0, p1)) || 1e-4, t12 = Math.sqrt(dist(p1, p2)) || 1e-4, t23 = Math.sqrt(dist(p2, p3)) || 1e-4;
+    // 접선 (centripetal: 꼬임·튀어나옴이 적다)
+    const m1x = (p1.x - p0.x) / t01 - (p2.x - p0.x) / (t01 + t12) + (p2.x - p1.x) / t12;
+    const m1y = (p1.y - p0.y) / t01 - (p2.y - p0.y) / (t01 + t12) + (p2.y - p1.y) / t12;
+    const m2x = (p2.x - p1.x) / t12 - (p3.x - p1.x) / (t12 + t23) + (p3.x - p2.x) / t23;
+    const m2y = (p2.y - p1.y) / t12 - (p3.y - p1.y) / (t12 + t23) + (p3.y - p2.y) / t23;
+    const ax = m1x * t12, ay = m1y * t12, bx = m2x * t12, by = m2y * t12;
+    const n = Math.max(2, Math.ceil(dist(p1, p2) / step));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n, t2 = t * t, t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+      out.push({ x: h00 * p1.x + h10 * ax + h01 * p2.x + h11 * bx, y: h00 * p1.y + h10 * ay + h01 * p2.y + h11 * by });
+    }
+  }
+  return out;
+}

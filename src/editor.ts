@@ -2,7 +2,7 @@
 import { camMoveShort, defaultCam, poseAt, type ObjKey, newDrawLayer, newImageLayer, newTextLayer, shotOf, uid, type Cam, type CamRect, type Persp, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
 import { bitmap, compositeCut, drawImageLayer, drawText, textBox } from './render';
 import { flushLayer } from './storage';
-import { outline, recognize } from './shapes';
+import { cleanCurve, outline, recognize } from './shapes';
 import { BRUSHES, BRUSH_KINDS, brushWidth, oilBristles, pencilPattern, type BrushKind, type Pt } from './brushes';
 
 export type Tool = 'select' | 'pen' | 'eraser' | 'text' | 'hand' | 'picker' | 'fill' | 'shape' | 'lasso' | 'camera';
@@ -72,6 +72,9 @@ export class Editor {
   smoothing = +(localStorage.getItem('smoothing') || 0);
   /** 펜을 떼지 않고 멈추면 직선·원·세모·네모로 바꾼다 */
   autoShape = localStorage.getItem('autoShape') !== '0';
+  /** 펜을 떼면 곡선 정리 (웨이브 등), 세기 1~10 */
+  curveOn = localStorage.getItem('curveOn') === '1';
+  curveK = +(localStorage.getItem('curveK') || 5);
   /** 펜 끝 모양 */
   tip: 'round' | 'square' = localStorage.getItem('tip') === 'square' ? 'square' : 'round';
   /** 투시 가이드 */
@@ -1810,6 +1813,15 @@ export class Editor {
     const ol = outline(sh, Math.max(2, w * 0.3));
     let d = 0;
     const pts = ol.map((q, i) => { if (i) d += Math.hypot(q.x - ol[i - 1].x, q.y - ol[i - 1].y); return { x: q.x, y: q.y, w, p, d }; });
+    this.replacePts(s, pts);
+    s.shaped = true;
+    this.render();
+    this.ev.shape?.(sh.name);
+  }
+
+  /** 획의 점을 통째로 바꾸고 다시 그린다 (모양 만들기·곡선 정리) */
+  private replacePts(s: NonNullable<Editor['stroke']>, pts: Pt[]) {
+    const w = Math.max(...pts.map((q) => q.w));
     const r = w / 2 + (s.kind === 'brush' ? w * 0.4 : s.kind === 'water' ? w * 0.8 : 0) + 3;
     for (const q of pts) {
       s.minX = Math.min(s.minX, q.x - r); s.minY = Math.min(s.minY, q.y - r);
@@ -1824,9 +1836,27 @@ export class Editor {
       s.pts = pts;
       this.redrawSeg();
     }
-    s.shaped = true;
-    this.render();
-    this.ev.shape?.(sh.name);
+  }
+
+  /** 곡선 정리: 손떨림을 걷어 내고 매끈하게. 굵기·필압은 길이 비율로 옮긴다 */
+  private cleanStroke(s: NonNullable<Editor['stroke']>) {
+    const n = s.pts.length;
+    if (n < 6) return;
+    const total = s.pts[n - 1].d;
+    if (total * this.scale < 30) return; // 점·짧은 빗금은 그대로
+    const eps = (1.5 + this.curveK) / this.scale; // 화면 2.5~11.5px 떨림을 걷는다
+    const xy = cleanCurve(s.pts, eps, Math.max(0.75, 1.5 / this.scale));
+    if (xy.length < 2) return;
+    let L = 0;
+    const ds = xy.map((q, i) => (i ? (L += Math.hypot(q.x - xy[i - 1].x, q.y - xy[i - 1].y)) : 0));
+    let j = 0;
+    const pts: Pt[] = xy.map((q, i) => {
+      const t = L ? (ds[i] / L) * total : 0;
+      while (j < n - 2 && s.pts[j + 1].d < t) j++;
+      const a = s.pts[j], b = s.pts[j + 1], u = b.d > a.d ? Math.min(1, Math.max(0, (t - a.d) / (b.d - a.d))) : 0;
+      return { x: q.x, y: q.y, w: a.w + (b.w - a.w) * u, p: a.p + (b.p - a.p) * u, d: ds[i] };
+    });
+    this.replacePts(s, pts);
   }
 
   private endStroke() {
@@ -1838,6 +1868,7 @@ export class Editor {
       const last = s.pts[s.pts.length - 1];
       for (let i = 0; i < 4; i++) this.addPointAt(s.rawX, s.rawY, last.p);
     }
+    if (this.curveOn && !s.shaped && !s.erase) this.cleanStroke(s);
     const n = s.pts.length;
     const seg = s.erase || BRUSHES[s.kind].mode === 'seg';
     if (!seg) this.redrawPath(true);
