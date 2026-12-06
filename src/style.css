@@ -250,4 +250,9 @@ dialog .col button { text-align: left; }
 .ctxmenu canvas { background: #fff; border-radius: 3px; max-width: 40px; max-height: 40px; }
 
 .tlb.dragging, .tlshot.dragging { opacity: 0.5; outline: 2px dashed #4b8cf5; }
-.tlins { position: absolute; top: 0; bottom: 0; width: 4px; background: #4b8cf5; z-index: 5; border-radius: 2px; pointer-events: none; }
+.tlins { position: absolute; top: 0; bottom: 0; background: #4b8cf522; border: 2px dashed #4b8cf5; box-sizing: border-box; z-index: 1; border-radius: 5px; pointer-events: none; }
+.tlb.dragging { z-index: 6; }
+.tlb.msel { outline: 3px solid #ffca28; outline-offset: -3px; }
+.marq { position: absolute; border: 1px dashed #4b8cf5; background: #4b8cf522; z-index: 20; pointer-events: none; }
+.tlb { transition: left 0.08s; }
+.tlb.dragging { transition: none; }

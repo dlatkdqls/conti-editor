@@ -44,6 +44,15 @@ const editor = new Editor($('view') as HTMLCanvasElement, $('cmpCanvas') as HTML
 });
 let lastTool: Tool = 'pen';
 let kg: KeyGraph | null = null;
+/* 타임라인 편집 켬/끔 */
+let rippleOn = localStorage.getItem('tlRipple') !== '0'; // 놓는 자리 뒤를 밀기
+let autoNum = localStorage.getItem('tlAutoNum') !== '0'; // 순서 바뀌면 샷 번호 다시 매기기
+let magnetOn = localStorage.getItem('tlMagnet') !== '0'; // 자석
+let followOn = localStorage.getItem('tlFollow') !== '0'; // 컷이 바뀌면 그 컷의 클립이 따라오기
+let multiMode = false; // 탭: 누를 때마다 여러 개 고르기
+/** 여러 개 고르기: 'c:컷id' · 'k:클립id' */
+const msel = new Set<string>();
+const addKey = (e: MouseEvent) => e.shiftKey || e.ctrlKey || e.metaKey || multiMode;
 
 /* ================= 공통 ================= */
 let toastTimer = 0;
@@ -360,12 +369,16 @@ function setupDrag(handle: HTMLElement, c: Cut) {
     if (over) {
       over.classList.remove('dropbefore', 'dropafter');
       const before = psnap();
+      const own = capOwners();
       const from = project.cuts.indexOf(c);
       project.cuts.splice(from, 1);
       let to = project.cuts.findIndex((x) => x.id === over!.dataset.id);
       if (after) to++;
       project.cuts.splice(to, 0, c);
+      relayClips(own);
+      afterOrder();
       over = null;
+      renderTimeline();
       renderCuts();
       precord(before, '순서 바꾸기');
       scheduleSave();
@@ -382,7 +395,10 @@ async function addBlankCut() {
   const cur = current();
   const c = newCut(nextCutNo(project), cur?.w || 1920, cur?.h || 1080);
   const idx = project.cuts.findIndex((x) => x.id === project.currentCutId);
+  const own = capOwners();
   project.cuts.splice(idx + 1, 0, c);
+  relayClips(own);
+  afterOrder();
   await makeThumb(c);
   renderCuts();
   await selectCut(c.id);
@@ -409,7 +425,10 @@ $('btnDupCut').addEventListener('click', () => guard('복제 중…', async () =
   const before = psnap();
   await st.flushProject(project);
   const c = cloneCut(s, s.no + '_2');
+  const own = capOwners();
   project.cuts.splice(project.cuts.indexOf(s) + 1, 0, c);
+  relayClips(own);
+  afterOrder();
   await makeThumb(c);
   renderCuts();
   await selectCut(c.id);
@@ -424,7 +443,9 @@ async function addPanel() {
     await st.flushProject(project);
     const c = cloneCut(s, s.no);
     c.cam = null;
+    const own = capOwners();
     project.cuts.splice(project.cuts.indexOf(s) + 1, 0, c);
+    relayClips(own);
     await makeThumb(c);
     collapsed.delete(shotOf(project, c)[0].id);
     renderCuts();
@@ -445,6 +466,7 @@ $('btnPanelSplit').addEventListener('click', () => {
   const old = c.tag || c.no;
   const no = nextCutNo(project);
   for (const x of shot.slice(k)) x.no = no;
+  afterOrder();
   renderCuts();
   fillCutInfo();
   precord(before, '샷 나누기');
@@ -458,7 +480,10 @@ async function deleteCurrentCut() {
   if (!c || !confirm(`${c.tag || c.no} 컷을 삭제할까요? (↶ 되돌리기 가능)`)) return;
   const before = psnap();
   const i = project.cuts.indexOf(c);
+  const own = capOwners();
   project.cuts.splice(i, 1);
+  relayClips(own);
+  afterOrder();
   const next = project.cuts[Math.min(i, project.cuts.length - 1)];
   project.currentCutId = '';
   renderCuts();
@@ -729,6 +754,13 @@ function renameShot(c: Cut) {
   toast(`✏ 샷 이름을 ${nv} (으)로 바꿨습니다`);
 }
 $('btnShotName').addEventListener('click', () => { const c = current(); if (c) renameShot(c); });
+$('btnShotPrev').addEventListener('click', () => { const c = current(); if (c) moveShot(c, -1); });
+$('btnShotNext').addEventListener('click', () => { const c = current(); if (c) moveShot(c, 1); });
+$('btnRenum').addEventListener('click', () => {
+  const b = psnap();
+  if (renumberShots()) { precord(b, '번호 정리'); renderCuts(); renderTimeline(); fillCutInfo(); scheduleSave(); toast('🔢 샷 번호를 앞에서부터 다시 매겼습니다'); }
+  else toast('번호가 이미 차례대로입니다', 1200);
+});
 function renderShotInfo() {
   const c = current();
   const shot = c ? shotOf(project, c) : [];
@@ -736,7 +768,7 @@ function renderShotInfo() {
     ? `샷 ${c!.no} · 패널 ${shot.indexOf(c!) + 1}/${shot.length} · 샷 길이 ${round3(shot.reduce((t, x) => t + durOf(x), 0))}초`
     : c ? '패널 1개 (＋ 패널로 동작 나누기)' : '';
   ($('btnPanelSplit') as HTMLButtonElement).disabled = shot.length < 2 || shot.indexOf(c!) === 0;
-  for (const id of ['btnPanelAdd', 'btnPanelAdd2', 'btnShotName']) ($(id) as HTMLButtonElement).disabled = !c;
+  for (const id of ['btnPanelAdd', 'btnPanelAdd2', 'btnShotName', 'btnShotPrev', 'btnShotNext']) ($(id) as HTMLButtonElement).disabled = !c;
 }
 $<HTMLSelectElement>('cutStatus').addEventListener('change', (e) => {
   const c = current();
@@ -888,7 +920,11 @@ cutNo.addEventListener('input', onInfo((c) => {
   for (const x of shotOf(project, c)) updateCutThumbLight(x);
   renderShotInfo();
 }, false));
+let durOwn: Own[] | null = null;
 for (const el of [cutDur, $('cutFrames')]) {
+  el.addEventListener('focus', () => { durOwn = capOwners(); });
+  el.addEventListener('input', () => { if (durOwn) { relayClips(durOwn); layoutTimeline(); } });
+  el.addEventListener('blur', () => { durOwn = null; });
   el.addEventListener('focus', pBegin);
   el.addEventListener('change', () => { pCommit('시간'); renderCuts(); });
 }
@@ -1294,6 +1330,158 @@ const tl = $('timeline');
 let tlPx = +(localStorage.getItem('tlZoom') || 40); // 1초당 화면 px
 let tlBlocks: { c: Cut; el: HTMLElement }[] = [];
 let tlShots: { cuts: Cut[]; el: HTMLElement }[] = [];
+/* ---- 클립 따라오기: 클립이 시작하는 컷을 기억했다가, 컷 길이·순서가 바뀐 뒤 그 컷 기준 같은 자리로 ---- */
+interface Own { k: AnyClip; c: Cut | null; i: number; off: number }
+function capOwners(skip?: Set<AnyClip>): Own[] | null {
+  if (!followOn) return null;
+  const { starts, total } = layoutCuts(project.cuts);
+  const out: Own[] = [];
+  for (const k of allClips()) {
+    if (skip?.has(k)) continue;
+    if (!project.cuts.length || k.start >= total - 1e-6) { out.push({ k, c: null, i: -1, off: k.start - total }); continue; }
+    const i = idxAt(starts, k.start);
+    out.push({ k, c: project.cuts[i], i, off: k.start - starts[i] });
+  }
+  return out;
+}
+function relayClips(own: Own[] | null) {
+  if (!own) return;
+  const { starts, total } = layoutCuts(project.cuts);
+  for (const o of own) {
+    let st: number;
+    if (!o.c) st = total + o.off;
+    else { const j = project.cuts.indexOf(o.c); st = j >= 0 ? starts[j] + o.off : (starts[o.i] ?? total); }
+    o.k.start = Math.max(0, round3(st));
+  }
+  audioKey = '';
+}
+/** 샷 번호를 앞에서부터 다시 매긴다 (첫 샷 번호의 앞글자·자릿수를 따른다) */
+function renumberShots(): boolean {
+  if (!project.cuts.length) return false;
+  const m = /^(.*?)(\d+)$/.exec(project.cuts[0].no || '');
+  const pre = m ? m[1] : 'C', wd = m ? Math.max(3, m[2].length) : 3;
+  // 샷 묶음을 먼저 다 구한 뒤 번호를 매긴다 (매기는 중에 앞 샷과 번호가 같아져 합쳐지지 않게)
+  const shots: Cut[][] = [];
+  for (let i = 0; i < project.cuts.length;) { const sh = shotOf(project, project.cuts[i]); shots.push(sh); i += sh.length; }
+  let ch = false;
+  shots.forEach((sh, n) => {
+    const no = pre + String(n + 1).padStart(wd, '0');
+    for (const x of sh) if (x.no !== no) { x.no = no; ch = true; }
+  });
+  relabel(project);
+  return ch;
+}
+/** 순서가 바뀐 뒤: 번호 자동이면 다시 매기기 */
+function afterOrder() { if (autoNum) renumberShots(); else relabel(project); }
+/** 샷을 앞/뒤 샷과 자리 바꾸기 */
+function moveShot(c: Cut, dir: -1 | 1) {
+  const shot = shotOf(project, c);
+  const i0 = project.cuts.indexOf(shot[0]), i1 = i0 + shot.length;
+  const nb = dir < 0 ? (i0 > 0 ? shotOf(project, project.cuts[i0 - 1]) : null) : (i1 < project.cuts.length ? shotOf(project, project.cuts[i1]) : null);
+  if (!nb) { toast(dir < 0 ? '맨 앞 샷입니다' : '맨 뒤 샷입니다', 1200); return; }
+  const b = psnap();
+  const own = capOwners();
+  const rest = project.cuts.filter((x) => !shot.includes(x));
+  const at = dir < 0 ? rest.indexOf(nb[0]) : rest.indexOf(nb[nb.length - 1]) + 1;
+  rest.splice(at, 0, ...shot);
+  project.cuts.splice(0, project.cuts.length, ...rest);
+  relayClips(own);
+  afterOrder();
+  precord(b, '샷 자리');
+  renderCuts();
+  renderTimeline();
+  fillCutInfo();
+  scheduleSave();
+}
+function freeTrack(kind: Kind, a: number, b: number): number {
+  const n = trackCount(kind);
+  for (let tr = 0; tr < n; tr++) if (!clipsOf(kind).some((k) => k.track === tr && k.start < b && k.start + k.len > a)) return tr;
+  if (kind === 'a') project.atracks = n + 1; else project.vtracks = n + 1;
+  return n;
+}
+/** ✂ 재생 막대 위치에서 자르기: 고른 것이 있으면 그것만, 없으면 그 자리의 그림·영상·사운드 모두 */
+async function splitAtHead() {
+  if (tl.hidden) { toast('타임라인을 열고 재생 막대를 자를 곳에 두세요'); return; }
+  if (tlp.playing) tlPause();
+  const fps = fpsOf(), t = round3(Math.round(tlp.t * fps) / fps), eps = 1 / fps;
+  const only = msel.size > 0;
+  const { starts } = layoutCuts(project.cuts);
+  const i = idxAt(starts, t);
+  const c = project.cuts[i];
+  const lt = c ? round3(t - starts[i]) : 0;
+  const cutOk = !!c && (!only || msel.has('c:' + c.id)) && lt >= eps - 1e-6 && lt <= durOf(c) - eps + 1e-6;
+  const hit = (k: AnyClip) => k.start < t - eps / 2 && k.start + k.len > t + eps / 2;
+  const clipsHit = allClips().filter((k) => hit(k) && (!only || msel.has('k:' + k.id)));
+  if (!cutOk && !clipsHit.length) { toast('재생 막대 자리에 자를 것이 없습니다 (그림·영상·사운드 블록 안에 재생 막대를 두세요)', 3000); return; }
+  const b = psnap();
+  await guard('자르는 중…', async () => {
+    if (cutOk) {
+      await st.flushProject(project);
+      // 컷 사운드는 자유 사운드 클립으로 바꿔서 함께 자른다 (뒤쪽 소리도 계속 나오게)
+      if (c.sound) {
+        const len = Math.min((await audioDuration(c.sound)) || durOf(c), durOf(c));
+        const nk: AudioClip = { id: uid(), blob: c.sound, name: c.soundName || '컷 사운드', start: starts[i], track: freeTrack('a', starts[i], starts[i] + len), offset: 0, len: round3(len), vol: 1 };
+        (project.clips ||= []).push(nk);
+        if (hit(nk)) clipsHit.push(nk);
+        c.sound = null;
+        c.soundName = '';
+      }
+      const c2 = cloneCut(c, c.no);
+      c2.duration = round3(c.duration - lt);
+      c.duration = lt;
+      c2.cam = null;
+      c2.tin = null;
+      c2.tout = c.tout;
+      c.tout = null;
+      for (const l of c2.layers) if (l.kind === 'image' && l.keys?.length) l.keys = l.keys.map((k) => ({ ...k, t: round3(k.t - lt) }));
+      project.cuts.splice(i + 1, 0, c2);
+      await makeThumb(c2);
+    }
+    for (const k of clipsHit) {
+      const cut = round3(t - k.start);
+      const k2 = { ...k, id: uid(), start: t, offset: round3(k.offset + cut), len: round3(k.len - cut) };
+      k.len = cut;
+      if (kindOf(k) === 'v') project.vclips!.push(k2 as VideoClip); else project.clips!.push(k2 as AudioClip);
+    }
+    afterOrder();
+    precord(b, '자르기');
+  });
+  renderCuts();
+  audioKey = '';
+  renderTimeline();
+  fillCutInfo();
+  scheduleSave();
+  toast(`✂ 잘랐습니다 (${[cutOk ? '그림 1' : '', clipsHit.length ? `영상·사운드 ${clipsHit.length}` : ''].filter(Boolean).join(' · ')})`, 2000);
+}
+/** 고른 것 지우기 (클립·컷) */
+async function deleteSelection(): Promise<void> {
+  const ks = selectedClips();
+  const cs = project.cuts.filter((c) => msel.has('c:' + c.id));
+  if (!ks.length && !cs.length) return;
+  if (cs.length && !confirm(`컷 ${cs.length}개${ks.length ? `, 영상·사운드 ${ks.length}개` : ''}를 지울까요? (↶ 되돌리기 가능)`)) return;
+  const b = psnap();
+  const own = capOwners(new Set(ks));
+  project.clips = (project.clips || []).filter((k) => !ks.includes(k));
+  project.vclips = (project.vclips || []).filter((k) => !ks.includes(k));
+  if (cs.length) {
+    project.cuts.splice(0, project.cuts.length, ...project.cuts.filter((c) => !cs.includes(c)));
+    relayClips(own);
+    afterOrder();
+    if (!project.cuts.some((c) => c.id === project.currentCutId)) {
+      project.currentCutId = '';
+      renderCuts();
+      if (project.cuts[0]) await selectCut(project.cuts[0].id); else await editor.showCut(null);
+    }
+  }
+  msel.clear();
+  selClip = '';
+  precord(b, '지우기');
+  renderCuts();
+  audioKey = '';
+  renderTimeline();
+  renderVcPanel();
+  scheduleSave();
+}
 function renderTimeline() {
   if (tl.hidden) return;
   const track = $('tlTrack');
@@ -1317,7 +1505,7 @@ function renderTimeline() {
   }
   for (const c of project.cuts) {
     const b = document.createElement('div');
-    b.className = 'tlb' + (c.status ? ' st-' + c.status : '') + (c.id === project.currentCutId ? ' on' : '');
+    b.className = 'tlb' + (c.status ? ' st-' + c.status : '') + (c.id === project.currentCutId ? ' on' : '') + (msel.has('c:' + c.id) ? ' msel' : '');
     b.dataset.id = c.id;
     b.innerHTML = '<img alt="" /><div class="lb"></div><div class="edge" title="끌어서 길이 바꾸기"></div>';
     if (c.thumbUrl) b.querySelector('img')!.src = c.thumbUrl;
@@ -1325,6 +1513,8 @@ function renderTimeline() {
     b.addEventListener('click', (e) => {
       if (b.dataset.dragged) { delete b.dataset.dragged; return; }
       if ((e.target as HTMLElement).classList.contains('edge')) return;
+      if (addKey(e)) { const key = 'c:' + c.id; if (msel.has(key)) msel.delete(key); else msel.add(key); paintSel(); return; }
+      if (msel.size) { msel.clear(); paintSel(); }
       tlExit(false);
       selectCut(c.id);
     });
@@ -1502,13 +1692,14 @@ function setupCamKeyDrag(m: HTMLElement, c: Cut, key: 'ta' | 'tb') {
   m.addEventListener('pointerup', up);
   m.addEventListener('pointercancel', up);
 }
-/** 그림(샷) 블록을 좌우로 끌어 다른 자리에 놓기 = 순서 바꾸기 */
+/** 그림(샷) 블록을 좌우로 끌어 다른 자리에 놓기 = 순서 바꾸기. 끄는 동안 놓을 자리가 벌어지고 뒤 샷이 밀린다 */
 function setupBlockDrag(el: HTMLElement, moving: () => Cut[]) {
   let sx = 0, down = false, drag = false, ins = -1;
-  let mark: HTMLElement | null = null;
+  let take: Cut[] = [];
+  let gap: HTMLElement | null = null;
   const track = $('tlTrack');
   el.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.edge,.kmk,.cmk')) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.edge,.kmk,.cmk') || addKey(e)) return;
     sx = e.clientX; down = true; drag = false;
     try { el.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
   });
@@ -1517,66 +1708,93 @@ function setupBlockDrag(el: HTMLElement, moving: () => Cut[]) {
     if (!drag && Math.abs(e.clientX - sx) < 8) return;
     if (!drag) {
       drag = true;
+      // 이 블록이 고른 것 안이면 고른 컷 모두 함께
+      const base = moving();
+      const sel = project.cuts.filter((c) => msel.has('c:' + c.id));
+      const set = new Set(base.some((c) => msel.has('c:' + c.id)) ? [...sel, ...base] : base);
+      take = project.cuts.filter((c) => set.has(c));
+      for (const t of tlBlocks) if (set.has(t.c)) t.el.classList.add('dragging');
       el.classList.add('dragging');
-      mark = document.createElement('div');
-      mark.className = 'tlins';
-      track.appendChild(mark);
+      gap = document.createElement('div');
+      gap.className = 'tlins';
+      track.appendChild(gap);
     }
-    // 가장 가까운 블록 경계
-    const x = e.clientX - track.getBoundingClientRect().left;
+    const dx = e.clientX - sx;
+    const rest = tlBlocks.filter((t) => !take.includes(t.c));
+    const W = take.reduce((a, c) => a + durOf(c) * tlPx, 0);
+    const pos: number[] = [];
+    let acc = 0;
+    for (const t of rest) { pos.push(acc); acc += durOf(t.c) * tlPx; }
+    pos.push(acc);
+    const first = tlBlocks.find((t) => t.c === take[0]);
+    const gl = (first ? parseFloat(first.el.dataset.x0 || '') || first.el.offsetLeft : 0) + dx;
+    if (first && !first.el.dataset.x0) for (const t of tlBlocks) t.el.dataset.x0 = String(t.el.offsetLeft);
     let best = 0, bd = Infinity;
-    tlBlocks.forEach((t, k) => {
-      const l = t.el.offsetLeft, r = l + t.el.offsetWidth + 2;
-      if (Math.abs(x - l) < bd) { bd = Math.abs(x - l); best = k; }
-      if (Math.abs(x - r) < bd) { bd = Math.abs(x - r); best = k + 1; }
-    });
+    pos.forEach((q, j) => { const dd = Math.abs(gl - q); if (dd < bd) { bd = dd; best = j; } });
     ins = best;
-    const ref = tlBlocks[Math.min(best, tlBlocks.length - 1)];
-    mark!.style.left = (best >= tlBlocks.length ? ref.el.offsetLeft + ref.el.offsetWidth + 1 : ref.el.offsetLeft - 2) + 'px';
+    // 놓을 자리를 벌리고 뒤 블록은 민다
+    rest.forEach((t, j) => { t.el.style.left = pos[j] + (j >= best ? W : 0) + 'px'; });
+    let gx = gl;
+    for (const c of take) { const t = tlBlocks.find((q) => q.c === c); if (t) { t.el.style.left = gx + 'px'; gx += durOf(c) * tlPx; } }
+    gap!.style.left = pos[best] + 'px';
+    gap!.style.width = W + 'px';
   });
   const up = () => {
     if (!down) return;
     down = false;
-    el.classList.remove('dragging');
-    mark?.remove();
-    mark = null;
+    for (const t of tlBlocks) { t.el.classList.remove('dragging'); delete t.el.dataset.x0; }
+    gap?.remove();
+    gap = null;
     if (!drag) return;
     el.dataset.dragged = '1';
     setTimeout(() => delete el.dataset.dragged, 400);
-    const mv = moving();
-    const idx = mv.map((c) => project.cuts.indexOf(c)).filter((i) => i >= 0).sort((a, b) => a - b);
-    if (!idx.length || ins < 0) return;
-    if (ins >= idx[0] && ins <= idx[idx.length - 1] + 1) return; // 제자리
+    const rest = project.cuts.filter((c) => !take.includes(c));
+    const order = [...rest.slice(0, ins), ...take, ...rest.slice(ins)];
+    if (ins < 0 || order.every((c, i) => c === project.cuts[i])) { layoutTimeline(); return; }
     const b = psnap();
-    const take = idx.map((i) => project.cuts[i]);
-    const at = ins - idx.filter((i) => i < ins).length;
-    project.cuts = project.cuts.filter((c) => !take.includes(c));
-    project.cuts.splice(at, 0, ...take);
-    relabel(project);
+    const selK = selectedClips();
+    const own = capOwners(new Set(selK));
+    const old0 = layoutCuts(project.cuts).starts[project.cuts.indexOf(take[0])];
+    project.cuts.splice(0, project.cuts.length, ...order);
+    relayClips(own);
+    // 함께 고른 영상·사운드는 그림과 같은 만큼 옮긴다
+    const dlt = layoutCuts(project.cuts).starts[project.cuts.indexOf(take[0])] - old0;
+    for (const k of selK) k.start = Math.max(0, round3(k.start + dlt));
+    afterOrder();
     precord(b, '순서');
     renderCuts();
+    audioKey = '';
     renderTimeline();
     fillCutInfo();
     scheduleSave();
-    toast(`↔ ${take[0].tag || take[0].no}${take.length > 1 ? ` 외 ${take.length - 1}개` : ''} 자리를 옮겼습니다`, 1600);
+    toast(`↔ ${take[0].tag || take[0].no}${take.length > 1 ? ` 외 ${take.length - 1}개` : ''} 자리를 옮겼습니다${autoNum ? ' · 번호 정리' : ''}`, 1800);
   };
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
 }
 function setupEdge(edge: HTMLElement, c: Cut) {
-  let sx = 0, d0 = 0, before: PSnap | null = null;
+  let sx = 0, d0 = 0, c0 = 0, before: PSnap | null = null, own: Own[] | null = null;
   edge.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     e.preventDefault();
     edge.setPointerCapture(e.pointerId);
     sx = e.clientX;
     d0 = c.duration;
+    c0 = layoutCuts(project.cuts).starts[project.cuts.indexOf(c)] ?? 0;
     before = psnap();
+    own = capOwners();
   });
   edge.addEventListener('pointermove', (e) => {
     if (!before || !edge.hasPointerCapture(e.pointerId)) return;
-    const f = Math.max(1, Math.round((d0 + (e.clientX - sx) / tlPx) * fpsOf()));
+    let want = d0 + (e.clientX - sx) / tlPx;
+    if (magnetOn) {
+      // 재생 막대·클립 끝 가까이면 붙인다
+      const tol = 8 / tlPx;
+      for (const q of [tlp.t, ...allClips().flatMap((k) => [k.start, k.start + k.len])]) if (Math.abs(c0 + want - q) < tol) { want = q - c0; break; }
+    }
+    const f = Math.max(1, Math.round(want * fpsOf()));
     c.duration = round3(f / fpsOf());
+    relayClips(own);
     layoutTimeline();
     if (c.id === project.currentCutId) { cutDur.value = String(c.duration); cutFrames.value = String(f); }
   });
@@ -1584,6 +1802,7 @@ function setupEdge(edge: HTMLElement, c: Cut) {
     if (!before) return;
     const b = before;
     before = null;
+    own = null;
     if (c.duration === d0) return;
     c.modified = true;
     precord(b, '시간');
@@ -1736,12 +1955,14 @@ function renderClipTracks() {
       row.className = 'tltrack' + (trackMuted(kind, i) ? ' muted' : '');
       box.appendChild(row);
       rows[i] = row;
+      clipRows[kind] = rows;
     }
     for (const k of list) {
       const row = rows[k.track];
       if (!row) continue;
       const d = document.createElement('div');
-      d.className = 'tlclip ' + (kind === 'a' ? 'fx' : 'vid') + (k.id === selClip ? ' sel' : '');
+      d.className = 'tlclip ' + (kind === 'a' ? 'fx' : 'vid') + (msel.has('k:' + k.id) || (!msel.size && k.id === selClip) ? ' sel' : '');
+      d.dataset.id = k.id;
       d.style.left = k.start * tlPx + 'px';
       d.style.width = Math.max(6, k.len * tlPx) + 'px';
       d.title = `${k.name} · ${round3(k.start)}초부터 ${round3(k.len)}초 (끌어서 옮기기 · 위아래로 트랙 바꾸기 · 양 끝을 끌어 자르기)`;
@@ -1819,16 +2040,65 @@ function deleteClip(id: string) {
   if (tlp.shown) tlDraw();
   scheduleSave();
 }
+const allClips = (): AnyClip[] => [...(project.clips || []), ...(project.vclips || [])];
+const kindOf = (x: AnyClip): Kind => ('x' in x ? 'v' : 'a');
+const trackCount = (kind: Kind) => (kind === 'a' ? project.atracks : project.vtracks) || 1;
+const clipRows: Record<Kind, HTMLElement[]> = { a: [], v: [] };
+function selectedClips(): AnyClip[] { return allClips().filter((k) => msel.has('k:' + k.id)); }
+/** 고른 것 표시 */
+function paintSel() {
+  for (const t of tlBlocks) t.el.classList.toggle('msel', msel.has('c:' + t.c.id));
+  document.querySelectorAll<HTMLElement>('.tlclip.fx, .tlclip.vid').forEach((x) => x.classList.toggle('sel', msel.has('k:' + x.dataset.id) || (!msel.size && x.dataset.id === selClip)));
+  $('tlSelInfo').textContent = msel.size > 1 ? `${msel.size}개 선택 (함께 옮기기 · Delete로 지우기)` : '';
+}
+/** 클립 위치를 화면에 (줄이 바뀌면 그 줄로) */
+function refreshClipEls() {
+  for (const x of allClips()) {
+    const el = document.querySelector<HTMLElement>(`.tlclip[data-id="${x.id}"]`);
+    if (!el) continue;
+    el.style.left = x.start * tlPx + 'px';
+    const row = clipRows[kindOf(x)][x.track];
+    if (row && el.parentElement !== row) row.appendChild(el);
+  }
+}
+/** 뒤 밀기: 옮기는 클립이 놓이는 자리부터 같은 트랙의 클립을 뒤로 민다 (겹치지 않게, 간격은 그대로) */
+function pushAside(moving: Set<AnyClip>) {
+  for (const kind of ['a', 'v'] as Kind[]) {
+    for (let tr = 0; tr < trackCount(kind); tr++) {
+      const mv = clipsOf(kind).filter((x) => moving.has(x) && x.track === tr);
+      if (!mv.length) continue;
+      const s0 = Math.min(...mv.map((x) => x.start)), e0 = Math.max(...mv.map((x) => x.start + x.len)), L = e0 - s0;
+      const others = clipsOf(kind).filter((x) => !moving.has(x) && x.track === tr && x.start + x.len > s0 + 1e-6).sort((p, q) => p.start - q.start);
+      let cur = e0;
+      for (const x of others) {
+        x.start = round3(x.start >= s0 - 1e-6 ? Math.max(x.start + L, cur) : Math.max(x.start, cur));
+        cur = x.start + x.len;
+      }
+    }
+  }
+}
+/** 자석: 컷 경계·재생 막대·다른 클립 끝 가까이면 붙인다 (시작·끝 둘 다 본다) */
+function snapStart(raw: number, len: number, skip: Set<AnyClip>, orig?: Map<AnyClip, number>): number {
+  const fps = fpsOf();
+  const frame = Math.round(raw * fps) / fps;
+  if (!magnetOn) return frame;
+  const tol = 8 / tlPx;
+  const { starts, total } = layoutCuts(project.cuts);
+  const pts = [...starts, total, tlp.t];
+  for (const x of allClips()) if (!skip.has(x)) { const st = orig?.get(x) ?? x.start; pts.push(st, st + x.len); }
+  let best = frame, bd = tol;
+  for (const q of pts) {
+    if (Math.abs(q - raw) < bd) { bd = Math.abs(q - raw); best = q; }
+    if (len > 0 && Math.abs(q - (raw + len)) < bd) { bd = Math.abs(q - (raw + len)); best = q - len; }
+  }
+  return best;
+}
 function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement[]) {
   let mode: 'move' | 'l' | 'r' | '' = '';
-  let sx = 0, sy = 0, s0 = 0, o0 = 0, l0 = 0, t0 = 0, before: PSnap | null = null, moved = false;
-  const snapT = (t: number) => {
-    // 컷 경계·재생 막대 가까이면 붙인다, 아니면 프레임 단위
-    const tol = 8 / tlPx;
-    const { starts, total } = layoutCuts(project.cuts);
-    for (const p of [...starts, total, tlp.t]) if (Math.abs(p - t) < tol) return p;
-    return Math.round(t * fpsOf()) / fpsOf();
-  };
+  let sx = 0, sy = 0, s0 = 0, o0 = 0, l0 = 0, t0 = 0, before: PSnap | null = null, moved = false, added = false;
+  let group: { x: AnyClip; kind: Kind; s: number; t: number }[] = [];
+  let orig = new Map<AnyClip, number>();
+  void rows;
   d.addEventListener('pointerdown', (e) => {
     if ((e.target as HTMLElement).classList.contains('x')) return;
     e.preventDefault();
@@ -1839,29 +2109,47 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
     sx = e.clientX; sy = e.clientY; s0 = k.start; o0 = k.offset; l0 = k.len; t0 = k.track;
     before = psnap();
     moved = false;
-    if (selClip !== k.id) {
-      selClip = k.id;
-      document.querySelectorAll('.tlclip.fx, .tlclip.vid').forEach((x) => x.classList.toggle('sel', x === d));
-      renderVcPanel();
-    }
+    // 고르기 (Shift·Ctrl·☑ 여러 개 = 더하기/빼기)
+    const key = 'k:' + k.id;
+    added = addKey(e);
+    if (added) { if (msel.has(key)) msel.delete(key); else msel.add(key); }
+    else if (!msel.has(key)) { msel.clear(); msel.add(key); }
+    selClip = k.id;
+    paintSel();
+    renderVcPanel();
+    group = mode === 'move' ? selectedClips().filter((x) => x !== k).map((x) => ({ x, kind: kindOf(x), s: x.start, t: x.track })) : [];
+    orig = new Map(allClips().map((x) => [x, x.start]));
   });
   d.addEventListener('pointermove', (e) => {
     if (!mode) return;
     const dx = (e.clientX - sx) / tlPx;
     if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 3) moved = true;
+    if (!moved) return;
     const full = clipDur.get(k.blob) ?? (o0 + l0);
     if (mode === 'move') {
-      k.start = Math.max(0, snapT(s0 + dx));
-      const n = (kind === 'a' ? project.atracks : project.vtracks) || 1;
+      const moving = new Set<AnyClip>([k, ...group.map((g) => g.x)]);
+      let delta = snapStart(s0 + dx, k.len, moving, orig) - s0;
+      const minS = Math.min(s0, ...group.map((g) => g.s));
+      if (minS + delta < 0) delta = -minS;
+      // 밀려났던 클립은 처음 자리로 돌린 뒤 다시 민다
+      for (const [x, st] of orig) if (!moving.has(x)) x.start = st;
+      const n = trackCount(kind);
       const step = Math.round((e.clientY - sy) / ROW) * (kind === 'v' ? -1 : 1); // 영상 줄은 위가 큰 번호
       const tr = Math.max(0, Math.min(n - 1, t0 + step));
-      if (tr !== k.track) { k.track = tr; rows[tr]?.appendChild(d); }
-      d.style.left = k.start * tlPx + 'px';
+      k.start = round3(s0 + delta);
+      k.track = tr;
+      for (const g of group) {
+        g.x.start = round3(g.s + delta);
+        if (g.kind === kind) g.x.track = Math.max(0, Math.min(n - 1, g.t + (tr - t0)));
+      }
+      if (rippleOn) pushAside(moving);
+      refreshClipEls();
     } else if (mode === 'r') {
-      k.len = Math.max(0.04, Math.min(full - k.offset, snapT(s0 + l0 + dx) - s0));
+      const end = snapStart(s0 + l0 + dx, 0, new Set([k]), orig);
+      k.len = Math.max(0.04, Math.min(full - k.offset, end - s0));
       d.style.width = k.len * tlPx + 'px';
     } else {
-      const ns = Math.min(s0 + l0 - 0.04, Math.max(s0 - o0, snapT(s0 + dx)));
+      const ns = Math.min(s0 + l0 - 0.04, Math.max(s0 - o0, snapStart(s0 + dx, 0, new Set([k]), orig)));
       const dd = ns - s0;
       k.start = Math.max(0, ns);
       k.offset = o0 + dd;
@@ -1871,14 +2159,17 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
       const cv = d.querySelector('canvas') as HTMLElement | null;
       if (cv) cv.style.left = -k.offset * tlPx + 'px';
     }
-    if (kind === 'v' && tlp.shown) tlDraw();
+    if (tlp.shown) tlDraw();
   });
   const up = () => {
     if (!mode) return;
+    const m = mode;
     mode = '';
     const b = before;
     before = null;
-    if (moved && b) { precord(b, kind === 'a' ? '사운드 클립' : '영상 클립'); scheduleSave(); }
+    // 여럿 중 하나를 그냥 누르면 그것만 고른다
+    if (!moved && !added && m === 'move' && msel.size > 1) { msel.clear(); msel.add('k:' + k.id); paintSel(); }
+    if (moved && b) { precord(b, group.length ? '여러 개 옮기기' : kind === 'a' ? '사운드 클립' : '영상 클립'); scheduleSave(); }
     audioKey = '';
     layoutTimeline();
     if (tlp.playing) tlp.audio.sync(project, project.cuts, layoutCuts(project.cuts).starts, tlp.t, true, true);
@@ -2740,6 +3031,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'm') toggleFlip();
   else if (k === 'k') $('keyAdd').click();
   else if (k === 's') keyAtHead();
+  else if (k === 'x' && !tl.hidden) splitAtHead();
   else if (k === 'enter' && editor.float) editor.lassoCommit();
   else if (k === 'escape' && editor.float) editor.lassoCancel();
   else if (k === 'enter') $('btnPlay').click();
@@ -2747,6 +3039,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === ' ' && !tl.hidden) { e.preventDefault(); $('tlPlay').click(); }
   else if (k === 'escape' && tlp.shown) tlExit(true);
   else if (k === ' ') { editor.spaceDown = true; e.preventDefault(); }
+  else if ((k === 'delete' || k === 'backspace') && msel.size && !tl.hidden && !editor.selText) deleteSelection();
   else if ((k === 'delete' || k === 'backspace') && selClip && !tl.hidden && !editor.selText) deleteClip(selClip);
   else if (k === 'delete' || k === 'backspace') editor.deleteSelectedText();
   else if (k === '[' || k === ']') { sizeIn.value = String(+sizeIn.value + (k === ']' ? 2 : -2)); sizeIn.dispatchEvent(new Event('input')); }
@@ -2830,3 +3123,59 @@ function setupSplit(bar: HTMLElement, target: HTMLElement, key: string, axis: 'x
 setupSplit($('splitL'), $('cutlist'), 'lay.cutlist', 'x', 1, 90, () => window.innerWidth * 0.45);
 setupSplit($('splitR'), $('side'), 'lay.side', 'x', -1, 200, () => window.innerWidth * 0.5);
 setupSplit($('splitT'), tl, 'lay.timeline', 'y', -1, 90, () => window.innerHeight * 0.8);
+
+/* ================= 타임라인 편집 켬/끔 · 상자 선택 ================= */
+function setupToggle(id: string, get: () => boolean, set: (v: boolean) => void, key: string, on: string, off: string) {
+  const b = $(id);
+  b.classList.toggle('on', get());
+  b.addEventListener('click', () => {
+    set(!get());
+    if (key) localStorage.setItem(key, get() ? '1' : '0');
+    b.classList.toggle('on', get());
+    toast(get() ? on : off, 1600);
+  });
+}
+setupToggle('tlRipple', () => rippleOn, (v) => { rippleOn = v; }, 'tlRipple', '🔗 뒤 밀기 켬: 끌어 놓으면 같은 트랙 뒤 클립이 밀립니다', '뒤 밀기 끔: 같은 트랙에서도 겹쳐 놓을 수 있습니다');
+setupToggle('tlFollow', () => followOn, (v) => { followOn = v; }, 'tlFollow', '📎 클립 따라오기 켬: 컷 길이·순서가 바뀌면 그 컷의 영상·사운드가 함께 움직입니다', '클립 따라오기 끔: 영상·사운드는 제자리에 있습니다');
+setupToggle('tlAutoNum', () => autoNum, (v) => { autoNum = v; }, 'tlAutoNum', '🔢 번호 자동 켬: 순서가 바뀌면 샷 번호를 다시 매깁니다', '번호 자동 끔');
+setupToggle('tlMagnet', () => magnetOn, (v) => { magnetOn = v; }, 'tlMagnet', '🧲 자석 켬: 컷 경계·재생 막대·클립 끝에 붙습니다', '자석 끔: 프레임 단위로만 움직입니다');
+setupToggle('tlMulti', () => multiMode, (v) => { multiMode = v; if (!v) { msel.clear(); paintSel(); } }, '', '☑ 여러 개 고르기: 누르는 것마다 더하거나 뺍니다', '여러 개 고르기 끔');
+$('tlCutBtn').addEventListener('click', () => splitAtHead());
+// 빈 곳을 끌어 상자로 여러 개 고르기 (PC)
+{
+  const inner = $('tlInner');
+  let m0: { x: number; y: number } | null = null;
+  let box: HTMLElement | null = null;
+  inner.addEventListener('pointerdown', (e) => {
+    const t = e.target as HTMLElement;
+    if (e.pointerType !== 'mouse' || e.button !== 0 || t.closest('.tlb,.tlclip,.tlshot,#tlRuler,.kmk,.cmk,button,input')) return;
+    if (!addKey(e) && msel.size) { msel.clear(); paintSel(); }
+    m0 = { x: e.clientX, y: e.clientY };
+    box = document.createElement('div');
+    box.className = 'marq';
+    inner.appendChild(box);
+    try { inner.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+  });
+  inner.addEventListener('pointermove', (e) => {
+    if (!m0 || !box) return;
+    const r = inner.getBoundingClientRect();
+    box.style.left = Math.min(m0.x, e.clientX) - r.left + 'px';
+    box.style.top = Math.min(m0.y, e.clientY) - r.top + 'px';
+    box.style.width = Math.abs(e.clientX - m0.x) + 'px';
+    box.style.height = Math.abs(e.clientY - m0.y) + 'px';
+  });
+  const up = () => {
+    if (!m0 || !box) return;
+    const r = box.getBoundingClientRect();
+    box.remove();
+    box = null;
+    m0 = null;
+    if (r.width < 4 && r.height < 4) return;
+    const hit = (q: DOMRect) => q.right > r.left && q.left < r.right && q.bottom > r.top && q.top < r.bottom;
+    for (const t of tlBlocks) if (hit(t.el.getBoundingClientRect())) msel.add('c:' + t.c.id);
+    document.querySelectorAll<HTMLElement>('.tlclip.fx, .tlclip.vid').forEach((x) => { if (x.dataset.id && hit(x.getBoundingClientRect())) msel.add('k:' + x.dataset.id); });
+    paintSel();
+  };
+  inner.addEventListener('pointerup', up);
+  inner.addEventListener('pointercancel', up);
+}

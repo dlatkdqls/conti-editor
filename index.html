@@ -152,6 +152,9 @@
           <button id="btnPanelAdd2" class="mini" title="같은 샷에 패널 추가 (지금 그림을 복사)">＋ 패널</button>
           <button id="btnPanelSplit" class="mini" title="이 패널부터 새 샷(새 컷 번호)으로 떼기">샷 나누기</button>
           <button id="btnShotName" class="mini" title="이 샷(같은 번호의 이어진 패널 전부) 이름 바꾸기">✏ 샷 이름</button>
+          <button id="btnShotPrev" class="mini" title="이 샷을 앞 샷과 자리 바꾸기">◀ 샷</button>
+          <button id="btnShotNext" class="mini" title="이 샷을 뒤 샷과 자리 바꾸기">샷 ▶</button>
+          <button id="btnRenum" class="mini" title="샷 번호를 앞에서부터 차례대로 다시 매기기">🔢 번호 정리</button>
         </div>
         <label class="row">상태 <select id="cutStatus"><option value="">미지정</option><option value="draft">초안</option><option value="fix">수정 필요</option><option value="ok">확정</option></select></label>
         <div class="row wrap durrow">
@@ -244,6 +247,13 @@
       <button id="tlStart" class="mini" title="처음으로">⏮</button>
       <button id="tlLoopBtn" class="mini" title="반복 재생 (끝나면 처음부터)">🔁</button>
       <label class="small row" title="재생 막대를 끌 때 소리 들려주기"><input id="tlScrubSnd" type="checkbox" checked /> 끌 때 소리</label>
+      <button id="tlCutBtn" class="mini" title="재생 막대 자리에서 자르기 (X) — 고른 것이 있으면 그것만, 없으면 그 자리의 그림·영상·사운드 모두">✂ 자르기</button>
+      <button id="tlMagnet" class="mini" title="자석: 끌 때 컷 경계·재생 막대·다른 클립 끝에 붙기">🧲 자석</button>
+      <button id="tlRipple" class="mini" title="뒤 밀기: 끌어 놓으면 같은 트랙의 뒤 클립을 밀어 자리를 만든다 (끄면 같은 트랙에서도 겹치기)">🔗 뒤 밀기</button>
+      <button id="tlFollow" class="mini" title="클립 따라오기: 컷 길이·순서가 바뀌면 그 컷에서 시작하는 영상·사운드가 함께 움직인다">📎 따라오기</button>
+      <button id="tlAutoNum" class="mini" title="번호 자동: 순서가 바뀌면 샷 번호를 앞에서부터 다시 매긴다">🔢 번호 자동</button>
+      <button id="tlMulti" class="mini" title="여러 개 고르기 (PC: Shift·Ctrl+클릭, 빈 곳을 끌어 상자로)">☑ 여러 개</button>
+      <span id="tlSelInfo" class="small dim"></span>
       <span id="tlTime" class="tltime">0:00+00</span>
       <button id="tlEdit" class="mini" title="미리보기를 닫고 재생 막대가 있는 컷을 편집" hidden>✎ 편집으로</button>
       <span id="tlInfo" class="dim small"></span>
