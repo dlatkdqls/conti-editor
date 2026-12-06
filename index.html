@@ -104,7 +104,7 @@
     <aside id="cutlist">
       <div class="cutfilter">
         <select id="cutFilter" title="상태로 골라 보기">
-          <option value="all">전체 보기</option><option value="">미지정만</option><option value="draft">초안만</option><option value="fix">수정 필요만</option><option value="ok">확정만</option><option value="tk0">🎬 영상 없음</option><option value="tk1">🎬 영상 고르는 중</option><option value="tk2">🎬 영상 확정</option>
+          <option value="all">전체 보기</option><option value="">미지정만</option><option value="draft">초안만</option><option value="fix">수정 필요만</option><option value="ok">확정만</option><option value="tk0">🎬 영상 없음</option><option value="tk1">🎬 영상 고르는 중</option><option value="tk2">🎬 영상 확정</option><option value="rr">🔁 다시 뽑을 샷</option>
         </select>
         <div id="takeSum" class="small" hidden></div>
       </div>
@@ -200,6 +200,8 @@
           <button id="takeAdd" class="mini" title="이 샷에 영상 판 넣기 (파일 이름과 상관없이)">＋ 판 넣기</button>
           <button id="takeOkBtn" class="mini" title="지금 깔린 판으로 확정">✓ 이 판으로 확정</button>
           <button id="takeHide" class="mini" title="판을 걷고 콘티 그림으로 보기 (판은 남아 있음)">콘티로 보기</button>
+          <button id="takeCmp" class="mini" title="이 샷의 판 2~4개를 나란히 같이 재생해 비교">▦ 나란히 보기</button>
+          <button id="takeReroll" class="mini" title="이 샷은 영상을 다시 뽑아야 함 (컷 목록 필터 🔁로 모아 보기)">🔁 다시 뽑기</button>
         </div>
       </section>
       <section class="box fold" data-fold="snd">
@@ -601,6 +603,17 @@
     <div class="row end">
       <button id="newCancel">취소</button>
       <button id="newGo" class="primary">새로 만들기</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlgTakeCmp" class="wide">
+    <h3>▦ 판 나란히 보기 <span id="tcInfo" class="dim small"></span></h3>
+    <div id="tcGrid"></div>
+    <div class="row">
+      <button id="tcPlay" class="primary">▶ 같이 재생</button>
+      <input id="tcSeek" type="range" min="0" max="1000" value="0" class="grow" title="같이 앞뒤로" />
+      <label class="small"><input id="tcLoop" type="checkbox" checked /> 반복</label>
+      <button id="tcClose">닫기</button>
     </div>
   </dialog>
 

@@ -131,10 +131,12 @@ export interface Cut {
   take?: string;
   /** 이 판으로 확정했는지 */
   takeOk?: boolean;
+  /** 이 샷은 영상을 다시 뽑아야 함 (리테이크 목록) */
+  reroll?: boolean;
 }
 
 /** 생성 영상 한 판: up = 업스케일한 파일로 바꿔 끼움 */
-export interface Take { id: string; no: number; blob: Blob; name: string; date: string; dur: number; w: number; h: number; up?: boolean; src?: string }
+export interface Take { id: string; no: number; blob: Blob; name: string; date: string; dur: number; w: number; h: number; up?: boolean; src?: string; /** 별점 0~3 */ star?: number; /** 판 메모 (예: 손 깨짐) */ note?: string }
 /** 캐릭터 기준 그림 (AI 영상 묶음에 함께 넣는다) */
 export interface CharRef { id: string; name: string; blob: Blob }
 

@@ -362,3 +362,13 @@ input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="
 .presetbtn { flex: 1; display: flex; align-items: center; gap: 8px; text-align: left; padding: 8px 10px; }
 .presetbtn i { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #888; flex: none; }
 .presetbtn span { margin-left: auto; }
+.tkrow { flex-wrap: wrap; }
+.tkrow .tknote { flex-basis: 100%; font-size: 12px; padding: 2px 6px; }
+.cut .tk.rr { background: #6a1b9a; }
+#takeReroll.on { background: #6a1b9a; color: #fff; }
+#dlgTakeCmp { width: min(1200px, 96vw); }
+#tcGrid { display: grid; gap: 8px; margin: 8px 0; }
+.tccell { border: 2px solid transparent; border-radius: 6px; padding: 4px; background: #111; }
+.tccell.on { border-color: #ffa726; }
+.tccell video { width: 100%; max-height: 34vh; background: #000; display: block; }
+.tchead { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }

@@ -68,7 +68,7 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
     memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified, persp: c.persp || null,
     cam: c.cam || null, tin: c.tin || null, tout: c.tout || null, status: c.status || '', retakes: c.retakes || [],
-    takes: (c.takes || []).map((t) => { tkKey.set(t.blob, 'take.' + t.id); return { ...t, blob: ref('take.' + t.id, t.blob) }; }), take: c.take || '', takeOk: !!c.takeOk,
+    takes: (c.takes || []).map((t) => { tkKey.set(t.blob, 'take.' + t.id); return { ...t, blob: ref('take.' + t.id, t.blob) }; }), take: c.take || '', takeOk: !!c.takeOk, reroll: !!c.reroll,
     layers: c.layers.map((l) =>
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.layer', l.blob) }
@@ -122,7 +122,7 @@ function deserialize(j: any, getBlob0: (key: string) => Blob | null): Project {
       status: ['draft', 'fix', 'ok'].includes(c.status) ? c.status : '',
       retakes: Array.isArray(c.retakes) ? c.retakes : [],
       takes: (Array.isArray(c.takes) ? c.takes : []).map((t: any) => ({ ...t, blob: t.blob ? getBlob(t.blob) : null })).filter((t: any) => t.blob),
-      take: c.take || '', takeOk: !!c.takeOk,
+      take: c.take || '', takeOk: !!c.takeOk, reroll: !!c.reroll,
       tag: c.no,
     } as Cut;
   });

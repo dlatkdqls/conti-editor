@@ -277,7 +277,7 @@ function renderCuts() {
   relabel(project);
   cutsEl.innerHTML = '';
   const f = cutFilter.value;
-  const pass = (c: Cut) => f === 'all' || (f.startsWith('tk') ? takeState(c) === +f[2] : c.status === f) || c.id === project.currentCutId;
+  const pass = (c: Cut) => f === 'all' || (f === 'rr' ? !!takeHead(c).reroll : f.startsWith('tk') ? takeState(c) === +f[2] : c.status === f) || c.id === project.currentCutId;
   let i = 0;
   while (i < project.cuts.length) {
     const shot = shotOf(project, project.cuts[i]);
@@ -316,6 +316,7 @@ function cutEl(c: Cut, panel = false): HTMLElement {
   if (c.cam) d.querySelector('.meta')!.insertAdjacentHTML('beforeend', '<span class="snd" title="카메라 이동 있음">🎥</span>');
   if (c.ref) d.insertAdjacentHTML('beforeend', '<span class="ref">비교</span>');
   if (c.sound) d.querySelector('.meta')!.insertAdjacentHTML('beforeend', '<span class="snd" title="사운드 있음">🔊</span>');
+  if (c.reroll) d.insertAdjacentHTML('beforeend', '<span class="tk rr" title="영상 다시 뽑기">🔁</span>');
   if (c.takes?.length) d.insertAdjacentHTML('beforeend', `<span class="tk${c.takeOk ? ' ok' : ''}" title="생성 영상 ${c.takes.length}판${c.takeOk ? ' · 확정' : ' · 고르는 중'}">🎬${c.takes.length}${c.takeOk ? '✓' : ''}</span>`);
   d.addEventListener('click', () => selectCut(c.id));
   setupDrag(d.querySelector('.handle') as HTMLElement, c);
@@ -4109,12 +4110,21 @@ function renderTakes() {
   ($('takeOkBtn') as HTMLButtonElement).disabled = !h.take;
   $('takeOkBtn').textContent = h.takeOk ? '✓ 확정됨 (풀기)' : '✓ 이 판으로 확정';
   ($('takeHide') as HTMLButtonElement).disabled = !h.take;
+  ($('takeCmp') as HTMLButtonElement).disabled = list.length < 2;
+  $('takeReroll').classList.toggle('on', !!h.reroll);
   for (const t of list) {
     const r = document.createElement('div');
     r.className = 'row tkrow' + (h.take === t.id ? ' on' : '');
     const res = `${t.w}×${t.h}`;
-    r.innerHTML = `<button class="mini grow tkpick" title="이 판을 타임라인에 깔기"></button><button class="mini tkplay" title="여기서 미리 보기">▶</button><button class="mini tkdel" title="이 판 지우기">🗑</button>`;
+    r.innerHTML = `<button class="mini grow tkpick" title="이 판을 타임라인에 깔기"></button><button class="mini tkstar" title="별점 (누를 때마다 ☆→★→★★→★★★)"></button><button class="mini tkplay" title="여기서 미리 보기">▶</button><button class="mini tkdel" title="이 판 지우기">🗑</button><input class="tknote" placeholder="메모 (예: 손 깨짐, 표정 좋음)" />`;
     r.querySelector('.tkpick')!.textContent = `${h.take === t.id ? (h.takeOk ? '✅' : '●') : '○'} T${t.no} · ${round3(t.dur)}초 · ${res}${t.up ? ' ⬆업스케일' : ''}`;
+    const sb = r.querySelector('.tkstar') as HTMLButtonElement;
+    sb.textContent = t.star ? '★'.repeat(t.star) : '☆';
+    sb.addEventListener('click', () => { t.star = ((t.star || 0) + 1) % 4; renderTakes(); renderTakeCmp(); scheduleSave(); });
+    const ni = r.querySelector('.tknote') as HTMLInputElement;
+    ni.value = t.note || '';
+    ni.addEventListener('change', () => { t.note = ni.value.trim() || undefined; scheduleSave(); renderTakeCmp(); });
+    ni.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') ni.blur(); });
     (r.querySelector('.tkpick') as HTMLElement).title = `${t.name}${t.src ? ` (원본: ${t.src})` : ''} · ${t.date}`;
     r.querySelector('.tkpick')!.addEventListener('click', () => {
       if (h.take === t.id) { previewTake(t); return; }
@@ -4130,7 +4140,100 @@ function renderTakes() {
     });
     box.appendChild(r);
   }
+  renderTakeCmp();
 }
+/* ---- ▦ 판 나란히 보기 ---- */
+const dlgTakeCmp = $<HTMLDialogElement>('dlgTakeCmp');
+const tcUrls: string[] = [];
+let tcVids: HTMLVideoElement[] = [];
+function tcCleanup() { tcVids.forEach((v) => v.pause()); tcVids = []; while (tcUrls.length) URL.revokeObjectURL(tcUrls.pop()!); }
+function renderTakeCmp() {
+  if (!dlgTakeCmp.open) return;
+  const c = current();
+  if (!c) return;
+  const h = takeHead(c);
+  const grid = $('tcGrid');
+  // 영상은 그대로 두고 아래 글자만 고친다
+  grid.querySelectorAll<HTMLElement>('.tccell').forEach((cell) => {
+    const t = (h.takes || []).find((x) => x.id === cell.dataset.id);
+    if (!t) return;
+    cell.classList.toggle('on', h.take === t.id);
+    cell.querySelector('.tcname')!.textContent = `${h.take === t.id ? (h.takeOk ? '✅' : '●') : '○'} T${t.no} ${t.star ? '★'.repeat(t.star) : ''}`;
+    cell.querySelector('.tcnote')!.textContent = t.note || '';
+  });
+  $('tcInfo').textContent = `${c.tag || c.no} · ${(h.takes || []).length}판${h.takeOk ? ' · 확정됨' : ''}`;
+}
+function openTakeCmp() {
+  const c = current();
+  if (!c) return;
+  const h = takeHead(c);
+  const list = (h.takes || []).slice();
+  if (list.length < 2) { toast('비교할 판이 2개 이상 있어야 합니다'); return; }
+  // 별점 높은 판, 그다음 최근 판 순으로 4개까지
+  const show = list.sort((a, b) => (b.star || 0) - (a.star || 0) || b.no - a.no).slice(0, 4).sort((a, b) => a.no - b.no);
+  tcCleanup();
+  stopPreview();
+  const grid = $('tcGrid');
+  grid.innerHTML = '';
+  grid.style.gridTemplateColumns = `repeat(${show.length <= 2 ? show.length : 2}, 1fr)`;
+  for (const t of show) {
+    const cell = document.createElement('div');
+    cell.className = 'tccell';
+    cell.dataset.id = t.id;
+    const v = document.createElement('video');
+    v.playsInline = true; v.muted = true; v.loop = false; v.preload = 'auto';
+    const u = URL.createObjectURL(t.blob); tcUrls.push(u); v.src = u;
+    tcVids.push(v);
+    cell.innerHTML = `<div class="tchead"><b class="tcname"></b><span class="grow"></span><button class="mini tcstar" title="별점">★</button><button class="mini tcsnd" title="이 판 소리 듣기">🔈</button><button class="mini tcpick" title="이 판 고르기">고르기</button><button class="mini tcok" title="이 판으로 확정">✓ 확정</button></div><div class="tcnote dim small"></div>`;
+    cell.insertBefore(v, cell.querySelector('.tcnote'));
+    cell.querySelector('.tcstar')!.addEventListener('click', () => { t.star = ((t.star || 0) + 1) % 4; scheduleSave(); renderTakes(); renderTakeCmp(); });
+    // 소리는 한 판만 (누른 판만 켜고 나머지는 끈다)
+    cell.querySelector('.tcsnd')!.addEventListener('click', () => {
+      const on = v.muted;
+      tcVids.forEach((x) => { x.muted = true; });
+      if (on) v.muted = false;
+      grid.querySelectorAll('.tcsnd').forEach((btn, i) => (btn.textContent = tcVids[i].muted ? '🔈' : '🔊'));
+    });
+    cell.querySelector('.tcpick')!.addEventListener('click', () => { const b = psnap(); placeTake(h, t); precord(b, '판 고르기'); afterTake(); renderTakeCmp(); });
+    cell.querySelector('.tcok')!.addEventListener('click', () => { const b = psnap(); if (h.take !== t.id) placeTake(h, t); h.takeOk = true; precord(b, '판 확정'); afterTake(); renderTakeCmp(); toast(`✅ T${t.no}로 확정`); });
+    grid.appendChild(cell);
+  }
+  const longest = () => Math.max(...tcVids.map((x) => x.duration || 0));
+  tcVids.forEach((v) => {
+    v.addEventListener('timeupdate', () => { if (v === tcVids.reduce((a, b) => ((b.duration || 0) > (a.duration || 0) ? b : a))) $<HTMLInputElement>('tcSeek').value = String(Math.round((v.currentTime / (longest() || 1)) * 1000)); });
+    v.addEventListener('ended', () => {
+      if (tcVids.every((x) => x.ended || x.paused)) {
+        if ($<HTMLInputElement>('tcLoop').checked) tcVids.forEach((x) => { x.currentTime = 0; x.play().catch(() => {}); });
+        else $('tcPlay').textContent = '▶ 같이 재생';
+      }
+    });
+  });
+  $('tcPlay').textContent = '▶ 같이 재생';
+  dlgTakeCmp.showModal();
+  renderTakeCmp();
+}
+$('tcPlay').addEventListener('click', () => {
+  const playing = tcVids.some((v) => !v.paused && !v.ended);
+  if (playing) { tcVids.forEach((v) => v.pause()); $('tcPlay').textContent = '▶ 같이 재생'; return; }
+  const restart = tcVids.every((v) => v.ended);
+  tcVids.forEach((v) => { if (restart) v.currentTime = 0; v.play().catch(() => {}); });
+  $('tcPlay').textContent = '⏸ 멈춤';
+});
+$<HTMLInputElement>('tcSeek').addEventListener('input', (e) => {
+  const L = Math.max(...tcVids.map((x) => x.duration || 0));
+  const t = (+(e.target as HTMLInputElement).value / 1000) * L;
+  tcVids.forEach((v) => { v.currentTime = Math.min(t, Math.max(0, (v.duration || 0) - 0.01)); });
+});
+$('tcClose').addEventListener('click', () => dlgTakeCmp.close());
+dlgTakeCmp.addEventListener('close', tcCleanup);
+$('takeCmp').addEventListener('click', openTakeCmp);
+$('takeReroll').addEventListener('click', () => {
+  const c = current(); if (!c) return;
+  const h = takeHead(c);
+  h.reroll = !h.reroll;
+  renderTakes(); renderCuts(); scheduleSave();
+  toast(h.reroll ? '🔁 다시 뽑을 샷으로 표시 (컷 목록 필터 "🔁 다시 뽑을 샷"으로 모아 보기)' : '🔁 다시 뽑기 표시 풂', 2500);
+});
 function afterTake() { audioKey = ''; stopPreview(); renderCuts(); layoutTimeline(); renderTakes(); scheduleSave(); if (tlp.shown) tlDraw(); }
 $('takeAdd').addEventListener('click', () => { const c = current(); if (!c) return; takeForce = c; $('fileTake').click(); });
 $('takeOkBtn').addEventListener('click', () => { const c = current(); if (!c) return; const h = takeHead(c); if (!h.take) return; const b = psnap(); h.takeOk = !h.takeOk; precord(b, h.takeOk ? '판 확정' : '판 확정 풀기'); afterTake(); });
