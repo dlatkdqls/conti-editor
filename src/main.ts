@@ -115,7 +115,7 @@ async function confirmLeave(): Promise<boolean> {
 
 /* ================= 컷 단위 되돌리기 (추가·삭제·순서·시간·사운드·상태·카메라·음악) ================= */
 interface CutMeta { no: string; duration: number; sound: Blob | null; soundName: string; status: CutStatus; cam: Cam | null; modified: boolean; tin: Trans | null; tout: Trans | null }
-interface PSnap { texts?: Map<Cut, { d: string; m: string }>; cuts: Cut[]; meta: Map<Cut, CutMeta>; cur: string; bgm: Blob | null; bgmName: string; bgmVol: number; clips: AudioClip[]; atracks: number; vclips: VideoClip[]; vtracks: number }
+interface PSnap { tnames: Record<string, string>; mute: string; texts?: Map<Cut, { d: string; m: string }>; cuts: Cut[]; meta: Map<Cut, CutMeta>; cur: string; bgm: Blob | null; bgmName: string; bgmVol: number; clips: AudioClip[]; atracks: number; vclips: VideoClip[]; vtracks: number }
 type PEntry = { at: number; label: string; before: PSnap; after: PSnap };
 let pUndo: PEntry[] = [];
 let pRedo: PEntry[] = [];
@@ -124,7 +124,7 @@ const cloneCam = (c: Cam | null): Cam | null => (c ? JSON.parse(JSON.stringify(c
 function psnap(texts = false): PSnap {
   const meta = new Map<Cut, CutMeta>();
   for (const c of project.cuts) meta.set(c, { no: c.no, duration: c.duration, sound: c.sound, soundName: c.soundName, status: c.status, cam: cloneCam(c.cam), modified: c.modified, tin: c.tin ? { ...c.tin } : null, tout: c.tout ? { ...c.tout } : null });
-  return { texts: texts ? new Map(project.cuts.map((c) => [c, { d: c.dialogue, m: c.memo }])) : undefined, cuts: project.cuts.slice(), meta, cur: project.currentCutId, bgm: project.bgm, bgmName: project.bgmName, bgmVol: project.bgmVol, clips: (project.clips || []).map((k) => ({ ...k })), atracks: project.atracks || 2, vclips: (project.vclips || []).map((k) => ({ ...k })), vtracks: project.vtracks || 1 };
+  return { tnames: { ...(project.tnames || {}) }, mute: JSON.stringify(project.mute || {}), texts: texts ? new Map(project.cuts.map((c) => [c, { d: c.dialogue, m: c.memo }])) : undefined, cuts: project.cuts.slice(), meta, cur: project.currentCutId, bgm: project.bgm, bgmName: project.bgmName, bgmVol: project.bgmVol, clips: (project.clips || []).map((k) => ({ ...k })), atracks: project.atracks || 2, vclips: (project.vclips || []).map((k) => ({ ...k })), vtracks: project.vtracks || 1 };
 }
 function precord(before: PSnap, label: string) {
   pUndo.push({ at: Date.now(), label, before, after: psnap(!!before.texts) });
@@ -137,6 +137,8 @@ const pBegin = () => { if (!pPending) pPending = psnap(); };
 function pCommit(label: string) { if (pPending) { const b = pPending; pPending = null; precord(b, label); } }
 async function prestore(s: PSnap) {
   project.cuts = s.cuts.slice();
+  project.tnames = { ...s.tnames };
+  project.mute = JSON.parse(s.mute);
   if (s.texts) for (const [c, t] of s.texts) { c.dialogue = t.d; c.memo = t.m; }
   for (const [c, m] of s.meta) Object.assign(c, { ...m, cam: cloneCam(m.cam), tin: m.tin ? { ...m.tin } : null, tout: m.tout ? { ...m.tout } : null });
   project.bgm = s.bgm; project.bgmName = s.bgmName; project.bgmVol = s.bgmVol;
@@ -1890,6 +1892,36 @@ function swapTracks(kind: Kind, i: number, j: number) {
   if (tlp.shown) tlDraw();
   scheduleSave();
 }
+/** 트랙 i를 지운다: 안의 클립도 지우고, 뒤 트랙 번호·이름·끄기를 하나씩 당긴다 */
+function deleteTrack(kind: Kind, i: number) {
+  const list = clipsOf(kind);
+  const mine = list.filter((k) => k.track === i);
+  const n = (kind === 'a' ? project.atracks : project.vtracks) || 1;
+  const nm = tname(kind + i);
+  if (mine.length && !confirm(`'${nm}' 트랙과 안의 클립 ${mine.length}개를 지울까요? (되돌리기 Ctrl+Z로 살릴 수 있어요)`)) return;
+  const b = psnap();
+  const rest = list.filter((k) => k.track !== i);
+  for (const k of rest) if (k.track > i) k.track--;
+  if (kind === 'a') project.clips = rest as AudioClip[]; else project.vclips = rest as VideoClip[];
+  if (n > 1) {
+    const tn = { ...(project.tnames || {}) };
+    for (let j = i; j < n; j++) { const nx = tn[kind + (j + 1)]; if (nx === undefined) delete tn[kind + j]; else tn[kind + j] = nx; }
+    delete tn[kind + (n - 1)];
+    project.tnames = tn;
+    const mk = kind === 'a' ? 'tr' : 'vtr';
+    const arr = [...((kind === 'a' ? project.mute?.tr : project.mute?.vtr) || [])];
+    arr.splice(i, 1);
+    project.mute = { ...(project.mute || { snd: false, bgm: false }), [mk]: arr };
+    if (kind === 'a') project.atracks = n - 1; else project.vtracks = n - 1;
+  }
+  if (mine.some((k) => k.id === selClip)) selClip = '';
+  precord(b, '트랙 삭제');
+  audioKey = '';
+  layoutTimeline();
+  if (tlp.shown) tlDraw();
+  scheduleSave();
+  toast(`🗑 '${nm}' 트랙을 지웠습니다` + (mine.length ? ` (클립 ${mine.length}개 포함)` : ''), 2500);
+}
 function renderClipTracks() {
   document.querySelectorAll<HTMLInputElement>('.tllabels > .tll .tname').forEach((i) => { if (document.activeElement !== i) i.value = tname(i.dataset.key!); });
   for (const kind of ['a', 'v'] as Kind[]) {
@@ -1941,19 +1973,12 @@ function renderClipTracks() {
         return b;
       };
       l.append(mk('▲', upI, '이 트랙을 위로'), mk('▼', dnI, '이 트랙을 아래로'), m, add);
-      if (i === n - 1 && n > 1 && !list.some((k) => k.track === i)) {
+      if (n > 1 || list.some((k) => k.track === i)) {
         const del = document.createElement('button');
         del.className = 'mini';
-        del.textContent = '－';
-        del.title = '빈 트랙 빼기';
-        del.addEventListener('click', () => {
-          const b = psnap();
-          if (kind === 'a') project.atracks = n - 1; else project.vtracks = n - 1;
-          precord(b, '트랙 빼기');
-          audioKey = '';
-          layoutTimeline();
-          scheduleSave();
-        });
+        del.textContent = '🗑';
+        del.title = '이 트랙 삭제 (안의 클립도 함께)';
+        del.addEventListener('click', () => deleteTrack(kind, i));
         l.appendChild(del);
       }
       lab.appendChild(l);
