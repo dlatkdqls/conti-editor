@@ -1218,26 +1218,35 @@ document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.addEventL
   if (b.dataset.held) { delete b.dataset.held; e.preventDefault(); return; } // 길게 눌러 전체 지운 뒤의 클릭은 무시
   setTool(b.dataset.tool as Tool);
 }));
-/* 지우개 버튼을 길게(0.8초) 누르면 이 컷 그림 전체 지우기 */
+/* 지우개 버튼을 길게(0.8초) 누르면 지금 레이어만 비우기
+   탭: 길게 누르면 브라우저가 누르기를 가로채(pointercancel) 끊기므로, 버튼은 touch-action: none으로 두고
+   떼기는 창 전체에서 받는다 */
 {
   const eb = document.querySelector<HTMLElement>('[data-tool="eraser"]')!;
-  let t = 0, sx = 0, sy = 0;
-  const stop = () => { clearTimeout(t); t = 0; eb.classList.remove('holding'); };
+  let t = 0, sx = 0, sy = 0, pid = -1;
+  const stop = () => { clearTimeout(t); t = 0; pid = -1; eb.classList.remove('holding'); };
   eb.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    sx = e.clientX; sy = e.clientY;
+    sx = e.clientX; sy = e.clientY; pid = e.pointerId;
+    try { eb.setPointerCapture(e.pointerId); } catch { /* 없음 */ }
     eb.classList.add('holding');
+    clearTimeout(t);
     t = window.setTimeout(() => {
       stop();
       eb.dataset.held = '1';
-      setTimeout(() => delete eb.dataset.held, 600);
-      const n = editor.clearAllDrawing();
-      toast(n ? '🧽 이 컷 그림을 전부 지웠습니다 (이미지·글자는 그대로 · 되돌리기로 복구)' : '🧽 지울 그림이 없습니다', 3500);
+      setTimeout(() => delete eb.dataset.held, 800);
+      const l = editor.activeLayer();
+      if (!l) { toast('지울 레이어가 없습니다'); return; }
+      if (l.kind === 'image') { toast(`🖼 '${l.name}'은 이미지 레이어라 비우지 않았습니다 (그림 레이어를 고르고 다시)`, 3500); return; }
+      editor.clearActiveLayer();
+      toast(`🧽 '${l.name}' 레이어를 비웠습니다 (다른 레이어는 그대로 · 되돌리기로 복구)`, 3500);
       navigator.vibrate?.(30);
     }, 800);
   });
-  eb.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 12) stop(); });
-  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) eb.addEventListener(ev, stop);
+  eb.addEventListener('pointermove', (e) => { if (t && e.pointerId === pid && Math.hypot(e.clientX - sx, e.clientY - sy) > 16) stop(); });
+  window.addEventListener('pointerup', (e) => { if (e.pointerId === pid) stop(); }, true);
+  // 브라우저가 가로채(pointercancel) pointerup이 안 와도, 손·펜을 떼면 touchend는 온다
+  window.addEventListener('touchend', () => { if (t) stop(); }, true);
 }
 sizeIn.addEventListener('input', () => {
   const v = +sizeIn.value;
