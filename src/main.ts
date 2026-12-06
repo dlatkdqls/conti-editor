@@ -2814,7 +2814,8 @@ function scrubSnd() {
 {
   const ruler = $('tlRuler');
   let dragging = false, was = false;
-  const at = (e: PointerEvent) => (e.clientX - $('tlInner').getBoundingClientRect().left) / tlPx;
+  // 자석이 켜져 있으면 컷·영상·사운드의 시작·끝(과 인·아웃)에 붙는다 (화면 10px 안)
+  const at = (e: PointerEvent) => headSnap((e.clientX - $('tlInner').getBoundingClientRect().left) / tlPx);
   ruler.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     ruler.setPointerCapture(e.pointerId);
@@ -2825,9 +2826,28 @@ function scrubSnd() {
     scrubSnd();
   });
   ruler.addEventListener('pointermove', (e) => { if (dragging) { tlSeek(at(e)); scrubSnd(); } });
-  const up = () => { if (!dragging) return; dragging = false; if (was) tlPlay(); };
+  const up = () => { if (!dragging) return; dragging = false; $('tlHead').classList.remove('snap'); if (was) tlPlay(); };
   ruler.addEventListener('pointerup', up);
   ruler.addEventListener('pointercancel', up);
+}
+
+/** 재생 막대가 붙을 자리: 컷 경계, 영상·사운드 클립 시작·끝, 인·아웃, 처음 */
+function headEdges(): number[] {
+  const { starts, total } = layoutCuts(project.cuts);
+  const out = [0, total, ...starts];
+  for (const k of [...(project.clips || []), ...(project.vclips || [])]) out.push(k.start, k.start + k.len);
+  if ((project.inPoint || 0) > 0) out.push(project.inPoint!);
+  if ((project.duration || 0) > 0) out.push(project.duration!);
+  return out;
+}
+function headSnap(t: number): number {
+  const head = $('tlHead');
+  if (!magnetOn) { head.classList.remove('snap'); return t; }
+  const tol = 10 / tlPx;
+  let best = t, bd = tol;
+  for (const x of headEdges()) { const d = Math.abs(x - t); if (d < bd) { bd = d; best = x; } }
+  head.classList.toggle('snap', best !== t);
+  return best;
 }
 
 /* ---- 전체 음악 ---- */
