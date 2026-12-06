@@ -1,6 +1,6 @@
 // 저장: 앱 안 자동 저장(IndexedDB), 프로젝트 파일(.ddsb = zip), PC 폴더 쓰기
 import { zip, unzip, strToU8, strFromU8, type Zippable } from 'fflate';
-import type { Cut, DrawLayer, Layer, Project } from './model';
+import { relabel, type Cut, type DrawLayer, type Layer, type Project } from './model';
 
 /* ---------------- IndexedDB ---------------- */
 let dbp: Promise<IDBDatabase> | null = null;
@@ -66,6 +66,7 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     thumb: ref(c.id + '.thumb', c.thumb),
     baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
     memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified, persp: c.persp || null,
+    cam: c.cam || null, status: c.status || '',
     layers: c.layers.map((l) =>
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.layer', l.blob) }
@@ -75,7 +76,10 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     ),
   }));
   return {
-    json: { format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, fps: p.fps, currentCutId: p.currentCutId, cuts },
+    json: {
+      format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, fps: p.fps, currentCutId: p.currentCutId,
+      bgm: ref('project.bgm', p.bgm), bgmName: p.bgmName, bgmVol: p.bgmVol, cuts,
+    },
     blobs,
   };
 }
@@ -102,9 +106,17 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
       layers, activeLayerId: c.activeLayerId || layers[0]?.id || '',
       memo: c.memo || '', dialogue: c.dialogue || '', duration: c.duration ?? 3, modified: !!c.modified,
       persp: c.persp && Array.isArray(c.persp.vps) ? c.persp : null,
+      cam: c.cam && c.cam.a && c.cam.b ? c.cam : null,
+      status: ['draft', 'fix', 'ok'].includes(c.status) ? c.status : '',
+      tag: c.no,
     } as Cut;
   });
-  return { name: j.name || 'CONTI_STB', version: j.version || 1, cuts, currentCutId: j.currentCutId || cuts[0]?.id || '', fps: j.fps || 24 };
+  const p: Project = {
+    name: j.name || 'CONTI_STB', version: j.version || 1, cuts, currentCutId: j.currentCutId || cuts[0]?.id || '', fps: j.fps || 24,
+    bgm: j.bgm ? getBlob(j.bgm) : null, bgmName: j.bgmName || '', bgmVol: j.bgmVol ?? 0.6,
+  };
+  relabel(p);
+  return p;
 }
 
 /* ---------------- 앱 안 자동 저장 ---------------- */
@@ -132,6 +144,7 @@ export async function loadAutosave(): Promise<Project | null> {
   if (!j) return null;
   const blobs = new Map<string, Blob>();
   const keys: string[] = [];
+  if (j.bgm) keys.push(j.bgm);
   for (const c of j.cuts || []) {
     for (const k of [c.base, c.ref, c.thumb, c.sound]) if (k) keys.push(k);
     for (const l of c.layers || []) if (l.blob) keys.push(l.blob);
@@ -147,6 +160,27 @@ export async function clearAutosave(): Promise<void> {
   for (const k of [...saved.keys()]) await kvDel('blob:' + k);
   saved.clear();
   await kvDel('project');
+}
+
+/* ---------------- 자동 백업 (앱 안, 최근 몇 개만) ---------------- */
+export interface BackupInfo { key: string; at: number; name: string; cuts: number; size: number }
+const BACKUP_KEEP = 4;
+export async function listBackups(): Promise<BackupInfo[]> {
+  return (await kvGet<BackupInfo[]>('backups')) || [];
+}
+export async function backupSave(p: Project): Promise<BackupInfo> {
+  const blob = await projectToFile(p);
+  const info: BackupInfo = { key: 'backup:' + Date.now(), at: Date.now(), name: `${p.name}_V${String(p.version).padStart(2, '0')}`, cuts: p.cuts.length, size: blob.size };
+  await kvSet(info.key, blob);
+  const list = [info, ...(await listBackups())];
+  for (const old of list.splice(BACKUP_KEEP)) await kvDel(old.key);
+  await kvSet('backups', list);
+  return info;
+}
+export async function loadBackup(key: string): Promise<Project> {
+  const b = await kvGet<Blob>(key);
+  if (!b) throw new Error('백업을 찾지 못했습니다');
+  return projectFromFile(b);
 }
 
 /* ---------------- .ddsb 파일 ---------------- */

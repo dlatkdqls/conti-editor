@@ -31,6 +31,13 @@
       <button data-tool="eraser" class="tool" title="지우개 (E)">🧽 지우개</button>
       <button data-tool="text" class="tool" title="글자 (T)">🔤 글자</button>
       <button data-tool="hand" class="tool" title="화면 이동 (H)">✋ 이동</button>
+      <button data-tool="fill" class="tool" title="채우기: 닫힌 영역을 지금 색으로 (G)">🪣 채우기</button>
+      <button data-tool="shape" class="tool" title="도형: 끌어서 직선·화살표·네모·원 (U)">📏 도형</button>
+      <select id="shapeKind" title="도형 종류">
+        <option value="line">／ 직선</option><option value="arrow">➔ 화살표</option><option value="rect">▭ 네모</option><option value="ellipse">◯ 원</option>
+      </select>
+      <button data-tool="lasso" class="tool" title="올가미: 둘러싼 부분을 옮기기·크기·회전·뒤집기 (L)">➰ 올가미</button>
+      <button data-tool="camera" class="tool" title="카메라: 시작(초록)·끝(빨강) 프레임을 끌어 옮기고, 모서리로 크기 (C)">🎥 카메라</button>
       <button data-tool="picker" class="tool" title="스포이드: 화면에서 색 집기 (I · PC는 펜 상태에서 Alt+클릭)">🧪 스포이드</button>
     </div>
     <label class="group sizebox" title="펜·지우개 크기">
@@ -53,6 +60,12 @@
       <button id="btnPaste" title="클립보드 이미지 붙여넣기 (Ctrl+V)">📋 붙여넣기</button>
     </div>
     <span class="grow"></span>
+    <select id="mirrorSel" title="미러 그리기 (대칭)">
+      <option value="off">🪞 미러 끔</option><option value="x">🪞 좌우 대칭</option><option value="y">🪞 상하 대칭</option><option value="xy">🪞 4방향</option>
+    </select>
+    <button id="btnFlipView" class="tool" title="화면만 좌우로 뒤집어 보기 (그림은 그대로) (M)">⇋ 뒤집어 보기</button>
+    <button id="btnGuide" class="tool" title="보기 가이드: 어니언 스킨(앞뒤 컷)·화면비·세이프 영역">👁 가이드</button>
+    <button id="btnTimeline" class="tool" title="타임라인 보기/숨기기 (컷 길이를 끌어서 조절 · 전체 음악)">🎞 타임라인</button>
     <button id="btnPersp" class="tool" title="투시 가이드 (켜기/끄기 · 1·2·3점 · 소실점 옮기기)">📐 투시</button>
     <button id="btnPlay" class="accent" title="지금 컷부터 재생 (컷마다 정한 시간대로)">▶ 재생</button>
     <button id="btnNew" title="빈 장면으로 새로 만들기">📄 새로 만들기</button>
@@ -65,9 +78,15 @@
 
   <main id="main">
     <aside id="cutlist">
+      <div class="cutfilter">
+        <select id="cutFilter" title="상태로 골라 보기">
+          <option value="all">전체 보기</option><option value="">미지정만</option><option value="draft">초안만</option><option value="fix">수정 필요만</option><option value="ok">확정만</option>
+        </select>
+      </div>
       <div id="cuts"></div>
       <div class="cutactions">
         <button id="btnAddCut" title="빈 컷 추가">＋ 빈 컷</button>
+        <button id="btnPanelAdd" title="같은 샷에 패널 추가 (지금 그림을 복사) — 한 샷 안의 움직임·타이밍 나누기">＋ 패널</button>
         <button id="btnDupCut" title="현재 컷 복제">복제</button>
         <button id="btnDelCut" title="현재 컷 삭제">삭제</button>
       </div>
@@ -98,6 +117,12 @@
       <section class="box">
         <h3>컷 정보</h3>
         <label class="row">컷 번호 <input id="cutNo" /></label>
+        <div class="row wrap shotrow">
+          <span id="shotInfo" class="dim small grow"></span>
+          <button id="btnPanelAdd2" class="mini" title="같은 샷에 패널 추가 (지금 그림을 복사)">＋ 패널</button>
+          <button id="btnPanelSplit" class="mini" title="이 패널부터 새 샷(새 컷 번호)으로 떼기">샷 나누기</button>
+        </div>
+        <label class="row">상태 <select id="cutStatus"><option value="">미지정</option><option value="draft">초안</option><option value="fix">수정 필요</option><option value="ok">확정</option></select></label>
         <div class="row wrap durrow">
           <label class="row">시간 <input id="cutDur" type="number" min="0" step="0.1" title="초" /> 초</label>
           <label class="row">= <input id="cutFrames" type="number" min="1" step="1" title="프레임" /> 프레임</label>
@@ -111,6 +136,15 @@
             <button id="sndPlay" title="미리 듣기">▶</button>
             <button id="sndFit" title="컷 길이를 소리 길이에 맞추기">길이 맞추기</button>
             <button id="sndDel" title="소리 빼기">✕</button>
+          </div>
+        </div>
+        <div class="soundbox">
+          <div class="row"><b class="small">🎥 카메라</b><span id="camInfo" class="dim small grow"></span></div>
+          <div class="row wrap">
+            <button id="camEdit" title="시작·끝 프레임 편집 (C)">＋ 넣기</button>
+            <select id="camEase" title="움직이는 방식"><option value="ease">부드럽게</option><option value="linear">일정하게</option></select>
+            <button id="camSwap" title="시작 ↔ 끝 바꾸기">⇄</button>
+            <button id="camDel" title="카메라 움직임 빼기">✕</button>
           </div>
         </div>
         <label class="col">대사 <textarea id="cutDialogue" rows="3"></textarea></label>
@@ -141,6 +175,20 @@
       </section>
     </aside>
   </main>
+
+  <div id="timeline" hidden>
+    <div class="tlhead">
+      <b class="small">🎞 타임라인</b><span id="tlInfo" class="dim small"></span>
+      <span class="grow"></span>
+      <span class="small">🎵 전체 음악</span><span id="bgmName" class="dim small bgmname"></span>
+      <button id="bgmAdd" class="mini" title="영상 전체에 깔 음악 넣기">＋ 음악</button>
+      <input id="bgmVol" type="range" min="0" max="100" value="60" title="음악 크기" />
+      <button id="bgmDel" class="mini" title="음악 빼기">✕</button>
+      <label class="small row">확대 <input id="tlZoom" type="range" min="10" max="240" value="40" /></label>
+    </div>
+    <div id="tlScroll"><div id="tlTrack"></div><div id="tlBgm"></div></div>
+  </div>
+  <input id="fileBgm" type="file" accept="audio/*" hidden />
 
   <!-- 글자 편집 패널 -->
   <div id="textPanel" class="floating" hidden>
@@ -198,6 +246,7 @@
       <label><input type="radio" name="expFmt" value="png" checked /> PNG (컷마다 한 장)</label>
       <label><input type="radio" name="expFmt" value="pdf6" /> PDF 콘티 시트 (한 쪽에 6컷)</label>
       <label><input type="radio" name="expFmt" value="pdf1" /> PDF (한 쪽에 1컷, 크게)</label>
+      <label><input type="radio" name="expFmt" value="pdftable" /> 📋 표 콘티 PDF (A4 세로 · 컷/그림/대사/지시/시간)</label>
       <label><input type="radio" name="expFmt" value="ddsb" /> 프로젝트 파일 (.ddsb)</label>
       <label><input type="radio" name="expFmt" value="mp4" /> 🎬 영상 MP4 (컷 시간·사운드대로)</label>
       <label class="small" id="expNotesWrap"><input id="expNotes" type="checkbox" checked /> 그림 아래에 컷 번호·대사·메모 넣기 (AI에 보낼 때 추천)</label>
@@ -243,10 +292,41 @@
       <button id="mnSaveFolder">📁 저장 폴더 바꾸기 (PC)</button>
       <button id="mnClearMarks">✔ 모든 "고친 컷" 표시 지우기</button>
       <button id="mnNew">📄 새로 만들기 (빈 장면)</button>
+      <button id="mnBackup">🕘 자동 백업에서 되살리기</button>
       <button id="mnFit">🔍 화면에 맞추기 (0)</button>
     </div>
     <p class="dim small" id="mnInfo"></p>
     <div class="row end"><button id="mnClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgGuide">
+    <h3>👁 보기 가이드</h3>
+    <div class="col">
+      <b class="small">어니언 스킨 (앞뒤 컷을 옅게 겹쳐 보기)</b>
+      <label><input id="onOn" type="checkbox" /> <b>켜기</b></label>
+      <div class="row wrap">
+        <label><input id="onPrev" type="checkbox" /> 앞 컷 (빨강)</label>
+        <label><input id="onNext" type="checkbox" /> 뒤 컷 (초록)</label>
+      </div>
+      <label><input id="onShot" type="checkbox" /> 같은 샷의 패널끼리만</label>
+      <label class="row small">진하기 <input id="onAlpha" type="range" min="5" max="80" /> <span id="onAlphaV"></span></label>
+      <hr />
+      <b class="small">화면비 · 세이프 영역</b>
+      <label class="row">화면비 <select id="gdAspect">
+        <option value="">끔</option><option value="16:9">16:9 (TV·유튜브)</option><option value="1.85">1.85:1 (극장 비스타)</option><option value="2.39">2.39:1 (시네마스코프)</option>
+        <option value="4:3">4:3</option><option value="1:1">1:1</option><option value="4:5">4:5 (인스타)</option><option value="9:16">9:16 (쇼츠·릴스)</option>
+      </select></label>
+      <label><input id="gdSafe" type="checkbox" /> 세이프 영역 (액션 90% · 타이틀 80%)</label>
+      <label><input id="gdCenter" type="checkbox" /> 가운데 표시 · 3분할선</label>
+    </div>
+    <div class="row end"><button id="gdClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgBackup">
+    <h3>🕘 자동 백업</h3>
+    <p class="dim small">10분마다, 그리고 다른 작업으로 바꾸기 전에 바뀐 내용을 앱 안에 따로 저장합니다 (최근 4개).</p>
+    <div id="bkList" class="col"></div>
+    <div class="row end"><button id="bkNow">지금 백업</button><button id="bkClose">닫기</button></div>
   </dialog>
 
   <dialog id="dlgNew">
@@ -291,6 +371,7 @@
       <label><input type="radio" name="perspN" value="2" /> 2점 투시</label>
       <label><input type="radio" name="perspN" value="3" /> 3점 투시</label>
     </div>
+    <label class="small"><input id="perspSnapIn" type="checkbox" /> <b>선을 소실점에 맞춰 그리기 (스냅)</b> — 긋기 시작한 방향에 가장 가까운 소실점(또는 수평·수직) 쪽으로 곧게</label>
     <label class="col small">선 개수 <span class="row"><input id="perspRays" type="range" min="8" max="96" step="4" /><b id="perspRaysV"></b></span></label>
     <p class="dim small">화면의 동그라미(1·2·3)를 끌어서 소실점을 옮깁니다. 2점·3점에서 1·2번을 위아래로 옮기면 지평선(주황 선)이 함께 움직입니다. 소실점은 컷마다 따로 기억되고, 가이드 선은 내보내기·영상에 나오지 않습니다. 소실점이 화면 밖에 있으면 두 손가락으로 축소하세요.</p>
     <div class="row end"><button id="perspReset">이 컷 소실점 처음 위치로</button><button id="perspClose" class="primary">닫기</button></div>
@@ -321,6 +402,15 @@
       <button id="plClose" title="닫기 (Esc)">✕ 닫기</button>
       <div id="plInfo" class="plinfo"></div>
     </div>
+  </div>
+
+  <div id="lassoBar" class="floatbar" hidden>
+    <span class="small">➰ 올가미:</span>
+    <button id="lsFlipX" title="좌우 뒤집기">⇋ 좌우</button>
+    <button id="lsFlipY" title="상하 뒤집기">⇅ 상하</button>
+    <button id="lsDel" title="떼어 낸 부분 지우기">🗑 지우기</button>
+    <button id="lsCancel" title="원래대로">취소</button>
+    <button id="lsOk" class="primary" title="여기에 놓기 (Enter)">✔ 확정</button>
   </div>
 
   <div id="toast" class="toast" hidden></div>

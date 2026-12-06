@@ -1,7 +1,7 @@
 // 영상(MP4) 내보내기: 컷마다 정한 시간대로 그림을 넣고, 컷 사운드를 섞는다
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import type { Cut } from './model';
-import { compositeCut, FONT, wrapLines, type Bg } from './render';
+import { compositeCut, drawCamFrame, FONT, wrapLines, type Bg } from './render';
 
 export interface VideoOpts {
   w: number;
@@ -11,6 +11,8 @@ export interface VideoOpts {
   subs: boolean; // 대사 자막
   label: boolean; // 왼쪽 위 컷 번호
   sound: boolean;
+  bgm?: Blob | null; // 전체 음악
+  bgmVol?: number;
 }
 
 const durOf = (c: Cut): number => (c.duration > 0 ? c.duration : 1);
@@ -39,21 +41,17 @@ async function pickAudioCodec(): Promise<{ enc: string; mux: 'aac' | 'opus' } | 
   return null;
 }
 
-/** 한 컷 그림을 영상 크기에 맞춘 캔버스로 */
-async function cutFrame(c: Cut, o: VideoOpts, cv: HTMLCanvasElement): Promise<void> {
+/** 한 컷 그림을 영상 크기에 맞춘 캔버스로 (k = 컷 안 진행 0~1, 카메라 움직임용) */
+function cutFrame(c: Cut, im: HTMLCanvasElement, k: number, o: VideoOpts, cv: HTMLCanvasElement): void {
   const g = cv.getContext('2d')!;
   g.fillStyle = '#000';
   g.fillRect(0, 0, o.w, o.h);
-  const im = await compositeCut(c, Math.max(o.w, o.h) * 1.2, o.bg);
-  const s = Math.min(o.w / im.width, o.h / im.height);
-  const iw = im.width * s, ih = im.height * s;
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(im, (o.w - iw) / 2, (o.h - ih) / 2, iw, ih);
+  drawCamFrame(g, im, c, k, o.w, o.h);
   const fs = Math.max(14, Math.round(Math.min(o.w, o.h) / 26));
   if (o.label) {
     g.font = `bold ${Math.round(fs * 0.8)}px ${FONT}`;
     g.textBaseline = 'top';
-    const t = c.no;
+    const t = c.tag || c.no;
     const tw = g.measureText(t).width;
     g.fillStyle = 'rgba(0,0,0,0.55)';
     g.fillRect(fs * 0.5, fs * 0.5, tw + fs * 0.8, fs * 1.3);
@@ -99,7 +97,7 @@ async function cutAudio(c: Cut, frames: number): Promise<AudioBuffer | null> {
 export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: string) => void): Promise<Blob> {
   if (!canEncodeVideo()) throw new Error('이 브라우저는 영상 만들기를 지원하지 않습니다 (크롬 최신판을 써 주세요)');
   const vcodec = await pickVideoCodec(o.w, o.h, o.fps);
-  const hasSound = o.sound && cuts.some((c) => c.sound);
+  const hasSound = o.sound && (cuts.some((c) => c.sound) || !!o.bgm);
   const acodec = hasSound ? await pickAudioCodec() : null;
 
   const muxer = new Muxer({
@@ -124,27 +122,59 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
   let aPos = 0; // 소리 위치(샘플)
   const usPerFrame = 1e6 / o.fps;
   const wait = async () => { while (venc.encodeQueueSize > 20 || (aenc && aenc.encodeQueueSize > 20)) await new Promise((r) => setTimeout(r, 5)); };
+  // 전체 음악을 영상 길이만큼 미리 풀어 둔다
+  let bgmL: Float32Array | null = null, bgmR: Float32Array | null = null;
+  if (aenc && o.bgm) {
+    progress('음악 준비 중…');
+    try {
+      const total = Math.max(1, Math.round((totalFrames / o.fps) * SR));
+      const off = new OfflineAudioContext(2, total, SR);
+      const buf = await off.decodeAudioData(await o.bgm.arrayBuffer());
+      const src = off.createBufferSource();
+      const gain = off.createGain();
+      gain.gain.value = o.bgmVol ?? 0.6;
+      src.buffer = buf;
+      src.connect(gain).connect(off.destination);
+      src.start(0);
+      const r = await off.startRendering();
+      bgmL = r.getChannelData(0);
+      bgmR = r.getChannelData(1);
+    } catch (e) { console.error(e); }
+  }
 
   for (let ci = 0; ci < cuts.length; ci++) {
     const c = cuts[ci];
     const n = Math.max(1, Math.round(durOf(c) * o.fps));
     progress(`영상 만드는 중… 컷 ${ci + 1}/${cuts.length} · ${Math.round((fi / totalFrames) * 100)}%`);
-    await cutFrame(c, o, cv);
-    const base = new VideoFrame(cv, { timestamp: Math.round(fi * usPerFrame) });
-    for (let k = 0; k < n; k++) {
-      if (err) throw err;
-      await wait();
-      const f = k === 0 ? base : new VideoFrame(base, { timestamp: Math.round((fi + k) * usPerFrame) });
-      venc.encode(f, { keyFrame: k === 0 || (fi + k) % (o.fps * 2) === 0 });
-      if (k !== 0) f.close();
+    const im = await compositeCut(c, Math.max(o.w, o.h) * (c.cam ? 2.5 : 1.2), o.bg);
+    if (c.cam) {
+      // 카메라가 움직이는 컷은 프레임마다 새로 그린다
+      for (let k = 0; k < n; k++) {
+        if (err) throw err;
+        await wait();
+        cutFrame(c, im, n > 1 ? k / (n - 1) : 0, o, cv);
+        const f = new VideoFrame(cv, { timestamp: Math.round((fi + k) * usPerFrame) });
+        venc.encode(f, { keyFrame: k === 0 || (fi + k) % (o.fps * 2) === 0 });
+        f.close();
+      }
+    } else {
+      cutFrame(c, im, 0, o, cv);
+      const base = new VideoFrame(cv, { timestamp: Math.round(fi * usPerFrame) });
+      for (let k = 0; k < n; k++) {
+        if (err) throw err;
+        await wait();
+        const f = k === 0 ? base : new VideoFrame(base, { timestamp: Math.round((fi + k) * usPerFrame) });
+        venc.encode(f, { keyFrame: k === 0 || (fi + k) % (o.fps * 2) === 0 });
+        if (k !== 0) f.close();
+      }
+      base.close();
     }
-    base.close();
 
     if (aenc) {
       // 이 컷 길이(프레임 기준)만큼 소리를 넣는다. 소리가 없으면 무음
       const end = Math.round(((fi + n) / o.fps) * SR);
       const len = end - aPos;
-      const buf = await cutAudio(c, len);
+      const buf = o.sound ? await cutAudio(c, len) : null;
       const L = buf ? buf.getChannelData(0) : null;
       const R = buf ? buf.getChannelData(buf.numberOfChannels > 1 ? 1 : 0) : null;
       const CH = 4096;
@@ -154,6 +184,10 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
         const m = Math.min(CH, len - s);
         const data = new Float32Array(m * 2);
         if (L && R) { data.set(L.subarray(s, s + m), 0); data.set(R.subarray(s, s + m), m); }
+        if (bgmL && bgmR) {
+          const at = aPos + s;
+          for (let q = 0; q < m && at + q < bgmL.length; q++) { data[q] += bgmL[at + q]; data[m + q] += bgmR[at + q]; }
+        }
         const ad = new AudioData({ format: 'f32-planar', sampleRate: SR, numberOfFrames: m, numberOfChannels: 2, timestamp: Math.round(((aPos + s) / SR) * 1e6), data });
         aenc.encode(ad);
         ad.close();

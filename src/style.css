@@ -54,6 +54,32 @@ input[type="range"] { accent-color: var(--accent); }
 #swatches button.on { border-color: #fff; box-shadow: 0 0 0 2px var(--sel); }
 #swatches button.mine { border-style: dashed; }
 #brushKind { max-width: 112px; }
+.cutfilter { padding: 6px 6px 0; }
+.cutfilter select { width: 100%; }
+.shothead { font-size: 11px; color: #e9783c; padding: 6px 4px 2px; cursor: pointer; user-select: none; font-weight: bold; }
+.cut.panel { margin-left: 10px; border-left: 3px solid #e9783c88; }
+.cut .st { position: absolute; bottom: 28px; right: 8px; font-size: 10px; padding: 1px 6px; border-radius: 9px; color: #fff; }
+.st-draft { background: #757575; } .st-fix { background: #d84315; } .st-ok { background: #2e7d32; }
+.shotrow { gap: 4px; }
+#timeline { height: 136px; background: var(--panel); border-top: 1px solid var(--line); display: flex; flex-direction: column; flex-shrink: 0; }
+#timeline[hidden] { display: none; }
+.tlhead { display: flex; gap: 6px; align-items: center; padding: 3px 8px; flex-wrap: wrap; }
+.tlhead #bgmVol { width: 80px; }
+.tlhead #tlZoom { width: 90px; }
+.bgmname { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tlScroll { flex: 1; overflow-x: auto; overflow-y: hidden; padding: 0 8px; touch-action: pan-x; }
+#tlTrack { position: relative; height: 70px; margin-top: 15px; }
+#tlBgm { position: relative; height: 16px; margin-top: 3px; }
+.tlb { position: absolute; top: 0; height: 70px; background: #2a2a2e; border: 1px solid var(--line); border-top: 3px solid #555; border-radius: 5px; overflow: hidden; box-sizing: border-box; cursor: pointer; }
+.tlb.on { border-color: var(--sel); }
+.tlb.st-draft { border-top-color: #9e9e9e; background: #2a2a2e; } .tlb.st-fix { border-top-color: #ff7043; background: #2a2a2e; } .tlb.st-ok { border-top-color: #43a047; background: #2a2a2e; }
+.tlb img { height: 44px; width: 100%; object-fit: cover; display: block; pointer-events: none; background: #fff; }
+.tlb .lb { font-size: 11px; padding: 1px 4px; white-space: nowrap; color: var(--text); pointer-events: none; }
+.tlb .edge { position: absolute; right: 0; top: 0; bottom: 0; width: 12px; cursor: ew-resize; background: linear-gradient(90deg, transparent, #fff4); touch-action: none; }
+.tlshot { position: absolute; top: -14px; height: 12px; border: 1px solid #e9783c; border-bottom: none; border-radius: 4px 4px 0 0; font-size: 9px; color: #e9783c; line-height: 10px; padding-left: 3px; box-sizing: border-box; white-space: nowrap; overflow: hidden; }
+.tlbgm { position: absolute; top: 0; height: 15px; background: #3b6ea8; border-radius: 4px; font-size: 10px; color: #fff; padding-left: 4px; white-space: nowrap; overflow: hidden; box-sizing: border-box; }
+#bkList button { text-align: left; }
+.floatbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 40; display: flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 10px; box-shadow: 0 4px 16px #0008; }
 .durrow input[type="number"] { width: 64px; }
 .soundbox { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 6px 0; }
 #soundName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,11 +1,14 @@
 // 편집 화면: 그리기(S펜 필압), 지우개, 글자, 화면 이동·확대, 실행 취소
-import { newDrawLayer, newImageLayer, newTextLayer, uid, type Persp, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
-import { bitmap, drawImageLayer, drawText, textBox } from './render';
+import { defaultCam, newDrawLayer, newImageLayer, newTextLayer, shotOf, uid, type Cam, type CamRect, type Persp, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
+import { bitmap, compositeCut, drawImageLayer, drawText, textBox } from './render';
 import { flushLayer } from './storage';
 import { outline, recognize } from './shapes';
 import { BRUSHES, BRUSH_KINDS, brushWidth, oilBristles, pencilPattern, type BrushKind, type Pt } from './brushes';
 
-export type Tool = 'select' | 'pen' | 'eraser' | 'text' | 'hand' | 'picker';
+export type Tool = 'select' | 'pen' | 'eraser' | 'text' | 'hand' | 'picker' | 'fill' | 'shape' | 'lasso' | 'camera';
+export const ASPECTS: Record<string, number> = { '16:9': 16 / 9, '1.85': 1.85, '2.39': 2.39, '4:3': 4 / 3, '1:1': 1, '9:16': 9 / 16, '4:5': 4 / 5 };
+export type ShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse';
+export type MirrorMode = 'off' | 'x' | 'y' | 'xy';
 /** 보기: 콘티만, 3D만, 나란히(왼쪽 3D·오른쪽 콘티), 겹쳐(콘티 위에 3D 반투명) */
 export type ViewMode = 'base' | '3d' | 'side' | 'overlay';
 export type CompareMode = ViewMode;
@@ -35,7 +38,12 @@ export interface EditorEvents {
   pen: () => void;
   pick: (hex: string) => void;
   shape?: (name: string) => void;
+  lasso?: (active: boolean) => void;
+  /** 카메라 프레임을 바꿨을 때 (바꾸기 전 값) */
+  cam?: (before: Cam | null) => void;
 }
+
+const lsj = <T>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return d; } };
 
 export class Editor {
   project: Project | null = null;
@@ -62,7 +70,29 @@ export class Editor {
   perspN: 1 | 2 | 3 = (+(localStorage.getItem('perspN') || 2) as 1 | 2 | 3) || 2;
   perspRays = +(localStorage.getItem('perspRays') || 36);
   private vpDrag: { id: number; i: number } | null = null;
+  /** 미러 그리기 */
+  mirror: MirrorMode = (['off', 'x', 'y', 'xy'].includes(localStorage.getItem('mirror') || '') ? localStorage.getItem('mirror') : 'off') as MirrorMode;
+  /** 화면만 좌우로 뒤집어 보기 */
+  flipView = false;
+  /** 투시 스냅: 선을 소실점 방향으로 */
+  perspSnap = localStorage.getItem('perspSnap') === '1';
+  shapeKind: ShapeKind = (['line', 'arrow', 'rect', 'ellipse'].includes(localStorage.getItem('shapeKind') || '') ? localStorage.getItem('shapeKind') : 'line') as ShapeKind;
+  fillTol = 40;
+  /** 펜을 누른 뒤 따로 처리하는 끌기 (도형·올가미·카메라 등) */
+  private drag: { id: number; move: (e: PointerEvent) => void; up: (e: PointerEvent, cancelled: boolean) => void } | null = null;
+  private shapeDrag: { a: { x: number; y: number }; b: { x: number; y: number } } | null = null;
+  private lassoPath: { x: number; y: number }[] | null = null;
+  float: {
+    layer: DrawLayer; canvas: HTMLCanvasElement; x: number; y: number; w: number; h: number; rot: number; fx: number; fy: number;
+    before: ImageData;
+  } | null = null;
   penSeen = localStorage.getItem('penSeen') === '1';
+  /** 어니언 스킨: 앞(빨강)·뒤(초록) 컷을 옅게 */
+  onion = lsj('onion', { on: false, prev: true, next: true, alpha: 0.3, shot: false });
+  /** 화면비 가이드·세이프 영역 */
+  guide = lsj('guide', { aspect: '', safe: false, center: false });
+  private onionCache = new Map<Cut, { key: Blob | null; cv: Promise<HTMLCanvasElement> }>();
+  private camDrag: { which: 'a' | 'b'; mode: 'move' | 'scale'; start: CamRect; px: number; py: number; before: Cam } | null = null;
 
   private ctx: CanvasRenderingContext2D;
   private cmpCtx: CanvasRenderingContext2D;
@@ -91,6 +121,7 @@ export class Editor {
     id: number; layer: DrawLayer; erase: boolean; pts: Pt[]; kind: BrushKind;
     pattern: CanvasPattern | string | null; bristles: string[];
     sx: number; sy: number; rawX: number; rawY: number;
+    mir: MirrorMode; snapO: { x: number; y: number } | null; snapD: { x: number; y: number } | null;
     shaped: boolean; holdX: number; holdY: number; holdTimer: number;
     minX: number; minY: number; maxX: number; maxY: number; pointerType: string;
   } | null = null;
@@ -137,6 +168,7 @@ export class Editor {
   }
 
   async showCut(cut: Cut | null) {
+    if (this.float) this.lassoCommit();
     this.commitTextEdit();
     this.selText = null;
     this.selImg = null;
@@ -277,6 +309,7 @@ export class Editor {
   }
   private push(a: Action) {
     const h = this.h();
+    (a as Action & { at?: number }).at = Date.now();
     h.undo.push(a);
     if (h.undo.length > MAX_HISTORY) h.undo.shift();
     h.redo = [];
@@ -284,7 +317,10 @@ export class Editor {
   }
   canUndo() { return !!this.cut && (this.hist.get(this.cut.id)?.undo.length || 0) > 0; }
   canRedo() { return !!this.cut && (this.hist.get(this.cut.id)?.redo.length || 0) > 0; }
-  undo() { this.step(true); }
+  /** 마지막 그림 작업 시각 (컷 단위 되돌리기와 섞어 쓰기용) */
+  undoAt(): number { const a = this.cut && this.hist.get(this.cut.id)?.undo.slice(-1)[0]; return a ? (a as Action & { at?: number }).at || 0 : 0; }
+  redoAt(): number { const a = this.cut && this.hist.get(this.cut.id)?.redo.slice(-1)[0]; return a ? (a as Action & { at?: number }).at || 0 : 0; }
+  undo() { if (this.float) { this.lassoCancel(); return; } this.step(true); }
   redo() { this.step(false); }
   private step(isUndo: boolean) {
     if (!this.cut) return;
@@ -371,6 +407,7 @@ export class Editor {
     const c = this.cut;
     if (c) {
       g.setTransform(this.dpr * this.scale, 0, 0, this.dpr * this.scale, this.dpr * this.ox, this.dpr * this.oy);
+      if (this.flipView) { g.translate(c.w, 0); g.scale(-1, 1); }
       g.shadowColor = 'rgba(0,0,0,0.5)';
       g.shadowBlur = 12;
       g.fillStyle = '#fff';
@@ -384,6 +421,7 @@ export class Editor {
         this.drawContain(g, this.refBmp, c);
         g.globalAlpha = 1;
       }
+      if (this.onion.on) this.paintOnion(g, c);
       for (const l of c.layers) {
         if (!l.visible) continue;
         g.globalAlpha = l.opacity;
@@ -398,7 +436,13 @@ export class Editor {
         } else for (const t of l.items) if (t.text) drawText(g, t);
         g.globalAlpha = 1;
       }
+      if (this.float) this.paintFloat(g);
+      if (this.shapeDrag) this.paintShapePreview(g);
+      if (this.lassoPath) this.paintLassoPath(g);
+      if (this.mirror !== 'off') this.paintMirrorAxis(g, c);
       if (this.perspOn) this.paintPersp(g, c);
+      if (this.guide.aspect || this.guide.safe || this.guide.center) this.paintGuide(g, c);
+      if (c.cam || this.tool === 'camera') this.paintCam(g, c);
       if (this.selImg && c.layers.includes(this.selImg)) this.paintImgSel(g, this.selImg);
       const sel = this.textEdit || this.selText;
       if (sel) {
@@ -446,8 +490,11 @@ export class Editor {
   /* ================= 입력 ================= */
   private toCut(e: { clientX: number; clientY: number }) {
     const r = this.view.getBoundingClientRect();
-    return { x: (e.clientX - r.left - this.ox) / this.scale, y: (e.clientY - r.top - this.oy) / this.scale };
+    const x = (e.clientX - r.left - this.ox) / this.scale;
+    return { x: this.flipView && this.cut ? this.cut.w - x : x, y: (e.clientY - r.top - this.oy) / this.scale };
   }
+  /** 컷 좌표 → 캔버스 영역 기준 화면 좌표 */
+  private toScreenX(x: number): number { return this.ox + (this.flipView && this.cut ? this.cut.w - x : x) * this.scale; }
 
   private onDown(e: PointerEvent) {
     if (!this.cut) return;
@@ -496,6 +543,11 @@ export class Editor {
     }
     this.capture(e.pointerId);
     const p = this.toCut(e);
+    if (this.float) { this.floatDown(e, p); return; }
+    if (this.tool === 'camera') { this.camDown(e, p); return; }
+    if (this.tool === 'fill') { this.fillAt(p); return; }
+    if (this.tool === 'shape') { this.shapeDown(e, p); return; }
+    if (this.tool === 'lasso') { this.lassoDown(e, p); return; }
     if (this.tool === 'text') { this.textDown(e, p); return; }
     if (this.tool === 'select') { this.selectDown(e, p); return; }
     // 펜 옆 버튼·뒤쪽 지우개는 지우개로
@@ -504,6 +556,7 @@ export class Editor {
   }
 
   private onMove(e: PointerEvent) {
+    if (this.drag && this.drag.id === e.pointerId) { this.drag.move(e); return; }
     if (this.vpDrag && this.vpDrag.id === e.pointerId && this.cut?.persp) {
       const ps = this.cut.persp, p = this.toCut(e);
       ps.vps[this.vpDrag.i] = { x: p.x, y: p.y };
@@ -543,6 +596,13 @@ export class Editor {
   }
 
   private onUp(e: PointerEvent, cancelled = false) {
+    if (this.drag && this.drag.id === e.pointerId) {
+      const d = this.drag;
+      this.drag = null;
+      if (e.pointerType === 'pen') this.penDown = false;
+      d.up(e, cancelled);
+      return;
+    }
     if (this.vpDrag && this.vpDrag.id === e.pointerId) {
       this.vpDrag = null;
       if (e.pointerType === 'pen') this.penDown = false;
@@ -666,7 +726,7 @@ export class Editor {
       id: e.pointerId, layer, erase, pts: [], kind,
       pattern: kind === 'pencil' ? pencilPattern(lg, this.color) : null,
       bristles: kind === 'oil' ? oilBristles(this.color) : [],
-      sx: NaN, sy: NaN, rawX: 0, rawY: 0, shaped: false, holdX: e.clientX, holdY: e.clientY, holdTimer: 0,
+      sx: NaN, sy: NaN, rawX: 0, rawY: 0, mir: this.mirror, snapO: null, snapD: null, shaped: false, holdX: e.clientX, holdY: e.clientY, holdTimer: 0,
       minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, pointerType: e.pointerType,
     };
     this.addPoint(e);
@@ -691,6 +751,25 @@ export class Editor {
 
   private addPointAt(rx: number, ry: number, pr: number) {
     const s = this.stroke!;
+    const ps = this.cut?.persp;
+    if (!s.erase && this.perspOn && this.perspSnap && ps) {
+      if (!s.snapO) s.snapO = { x: rx, y: ry };
+      else {
+        if (!s.snapD) {
+          const mx = rx - s.snapO.x, my = ry - s.snapO.y, ml = Math.hypot(mx, my);
+          if (ml < 12 / this.scale) return; // 방향이 정해질 때까지 기다린다
+          const cands: { x: number; y: number }[] = ps.vps.map((v) => { const dx = v.x - s.snapO!.x, dy = v.y - s.snapO!.y, l = Math.hypot(dx, dy) || 1; return { x: dx / l, y: dy / l }; });
+          if (ps.n === 1) cands.push({ x: 1, y: 0 }, { x: 0, y: 1 });
+          if (ps.n === 2) cands.push({ x: 0, y: 1 });
+          let best = cands[0], bd = -1;
+          for (const d of cands) { const v = Math.abs((d.x * mx + d.y * my) / ml); if (v > bd) { bd = v; best = d; } }
+          s.snapD = best;
+        }
+        const t = (rx - s.snapO.x) * s.snapD.x + (ry - s.snapO.y) * s.snapD.y;
+        rx = s.snapO.x + s.snapD.x * t;
+        ry = s.snapO.y + s.snapD.y * t;
+      }
+    }
     s.rawX = rx; s.rawY = ry;
     // 손떨림 보정: 펜 끝을 따라가는 점을 조금 늦게 따라가게 한다
     const k = this.smoothK();
@@ -714,10 +793,12 @@ export class Editor {
       if (s.kind === 'oil') return;
       g.save();
       this.segStyle(g, w);
-      g.beginPath();
-      if (this.capOf(s) === 'square') g.rect(p.x - w / 2, p.y - w / 2, w, w);
-      else g.arc(p.x, p.y, w / 2, 0, Math.PI * 2);
-      g.fill();
+      this.mir(g, () => {
+        g.beginPath();
+        if (this.capOf(s) === 'square') g.rect(p.x - w / 2, p.y - w / 2, w, w);
+        else g.arc(p.x, p.y, w / 2, 0, Math.PI * 2);
+        g.fill();
+      });
       g.restore();
     } else if (n === 2) {
       const a0 = s.pts[0];
@@ -760,6 +841,7 @@ export class Editor {
     const s = this.stroke!;
     g.save();
     this.segStyle(g, w);
+    this.mir(g, () => {
     if (s.kind === 'oil' && !s.erase) {
       const dx = to.x - from.x, dy = to.y - from.y;
       const len = Math.hypot(dx, dy) || 1;
@@ -784,6 +866,7 @@ export class Editor {
       else g.lineTo(to.x, to.y);
       g.stroke();
     }
+    });
     g.restore();
   }
 
@@ -812,8 +895,14 @@ export class Editor {
     g.lineJoin = this.capOf(s) === 'square' ? 'miter' : 'round';
     if (s.kind === 'water') { g.shadowColor = this.color; g.shadowBlur = P[n - 1].w * 0.5; }
     const mid = (a: Pt, b: Pt) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    this.mir(g, () => this.bufPiece(g, P, n, mid));
+    g.restore();
+  }
+
+  private bufPiece(g: CanvasRenderingContext2D, P: Pt[], n: number, mid: (a: Pt, b: Pt) => { x: number; y: number }) {
+    const s = this.stroke!;
     g.beginPath();
-    if (n === 1) { if (this.capOf(s) === 'square') g.rect(P[0].x - P[0].w / 2, P[0].y - P[0].w / 2, P[0].w, P[0].w); else g.arc(P[0].x, P[0].y, P[0].w / 2, 0, Math.PI * 2); g.fill(); g.restore(); return; }
+    if (n === 1) { if (this.capOf(s) === 'square') g.rect(P[0].x - P[0].w / 2, P[0].y - P[0].w / 2, P[0].w, P[0].w); else g.arc(P[0].x, P[0].y, P[0].w / 2, 0, Math.PI * 2); g.fill(); return; }
     if (n === 2) { const m = mid(P[0], P[1]); g.moveTo(P[0].x, P[0].y); g.lineTo(m.x, m.y); g.lineWidth = (P[0].w + P[1].w) / 2; }
     else {
       const m1 = mid(P[n - 3], P[n - 2]), m2 = mid(P[n - 2], P[n - 1]);
@@ -822,7 +911,6 @@ export class Editor {
       g.lineWidth = (P[n - 3].w + P[n - 2].w + P[n - 1].w) / 3;
     }
     g.stroke();
-    g.restore();
   }
 
   /** 반투명 붓 획을 끝낸다: 마지막 조각을 잇고 버퍼를 레이어에 얹는다 */
@@ -836,10 +924,12 @@ export class Editor {
       bg.lineCap = this.capOf(s);
       bg.lineWidth = P[n - 1].w;
       if (s.kind === 'water') { bg.shadowColor = this.color; bg.shadowBlur = P[n - 1].w * 0.5; }
-      bg.beginPath();
-      bg.moveTo((P[n - 2].x + P[n - 1].x) / 2, (P[n - 2].y + P[n - 1].y) / 2);
-      bg.lineTo(P[n - 1].x, P[n - 1].y);
-      bg.stroke();
+      this.mir(bg, () => {
+        bg.beginPath();
+        bg.moveTo((P[n - 2].x + P[n - 1].x) / 2, (P[n - 2].y + P[n - 1].y) / 2);
+        bg.lineTo(P[n - 1].x, P[n - 1].y);
+        bg.stroke();
+      });
       bg.restore();
     }
     const r = this.bbox();
@@ -862,10 +952,576 @@ export class Editor {
   }
 
   private bbox() {
-    const s = this.stroke!, c = this.cut!;
+    const s0 = this.stroke!, c = this.cut!;
+    const s = { minX: s0.minX, minY: s0.minY, maxX: s0.maxX, maxY: s0.maxY };
+    if (s0.mir === 'x' || s0.mir === 'xy') { s.minX = Math.min(s.minX, c.w - s0.maxX); s.maxX = Math.max(s.maxX, c.w - s0.minX); }
+    if (s0.mir === 'y' || s0.mir === 'xy') { s.minY = Math.min(s.minY, c.h - s0.maxY); s.maxY = Math.max(s.maxY, c.h - s0.minY); }
     const x = Math.max(0, Math.floor(s.minX)), y = Math.max(0, Math.floor(s.minY));
     const x2 = Math.min(c.w, Math.ceil(s.maxX)), y2 = Math.min(c.h, Math.ceil(s.maxY));
     return { x, y, w: x2 - x, h: y2 - y };
+  }
+
+  /* ================= 미러 그리기 ================= */
+  /** draw()를 그린 뒤, 미러가 켜져 있으면 대칭 위치에도 그린다 */
+  private mir(g: CanvasRenderingContext2D, draw: () => void, mode: MirrorMode = this.stroke?.mir || 'off') {
+    draw();
+    if (mode === 'off' || !this.cut) return;
+    const c = this.cut;
+    const vs: [number, number][] = mode === 'x' ? [[-1, 1]] : mode === 'y' ? [[1, -1]] : [[-1, 1], [1, -1], [-1, -1]];
+    for (const [sx, sy] of vs) {
+      g.save();
+      g.translate(sx < 0 ? c.w : 0, sy < 0 ? c.h : 0);
+      g.scale(sx, sy);
+      draw();
+      g.restore();
+    }
+  }
+
+  private paintMirrorAxis(g: CanvasRenderingContext2D, c: Cut) {
+    g.save();
+    g.strokeStyle = 'rgba(156,39,176,0.75)';
+    g.lineWidth = 1.5 / this.scale;
+    g.setLineDash([8 / this.scale, 6 / this.scale]);
+    g.beginPath();
+    if (this.mirror === 'x' || this.mirror === 'xy') { g.moveTo(c.w / 2, 0); g.lineTo(c.w / 2, c.h); }
+    if (this.mirror === 'y' || this.mirror === 'xy') { g.moveTo(0, c.h / 2); g.lineTo(c.w, c.h / 2); }
+    g.stroke();
+    g.restore();
+  }
+
+  /* ================= 어니언 스킨 ================= */
+  private onionImg(c: Cut, color: string): Promise<HTMLCanvasElement> {
+    const hit = this.onionCache.get(c);
+    if (hit && hit.key === c.thumb) return hit.cv;
+    const cv = (async () => {
+      const src = await compositeCut(c, 1280);
+      const g = src.getContext('2d')!;
+      const d = g.getImageData(0, 0, src.width, src.height);
+      const r = parseInt(color.slice(1, 3), 16), gg = parseInt(color.slice(3, 5), 16), b = parseInt(color.slice(5, 7), 16);
+      const a = d.data;
+      // 밝은 곳은 투명, 어두운 선만 한 가지 색으로
+      for (let i = 0; i < a.length; i += 4) {
+        const lum = (a[i] * 3 + a[i + 1] * 6 + a[i + 2]) / 10;
+        a[i] = r; a[i + 1] = gg; a[i + 2] = b; a[i + 3] = Math.max(0, 255 - lum) * 1.15;
+      }
+      g.putImageData(d, 0, 0);
+      return src;
+    })();
+    this.onionCache.set(c, { key: c.thumb, cv });
+    if (this.onionCache.size > 8) this.onionCache.delete(this.onionCache.keys().next().value as Cut);
+    return cv;
+  }
+  private paintOnion(g: CanvasRenderingContext2D, c: Cut) {
+    const p = this.project;
+    if (!p) return;
+    const list = this.onion.shot ? shotOf(p, c) : p.cuts;
+    const i = list.indexOf(c);
+    const want: [Cut | undefined, string][] = [];
+    if (this.onion.prev) want.push([list[i - 1], '#e53935']);
+    if (this.onion.next) want.push([list[i + 1], '#2e9d4a']);
+    for (const [n, color] of want) {
+      if (!n) continue;
+      const hit = this.onionCache.get(n);
+      const ready = hit && hit.key === n.thumb ? (hit as { done?: HTMLCanvasElement }).done : undefined;
+      if (ready) {
+        g.globalAlpha = this.onion.alpha;
+        g.drawImage(ready, 0, 0, c.w, c.h);
+        g.globalAlpha = 1;
+      } else {
+        this.onionImg(n, color).then((cv) => { const h = this.onionCache.get(n); if (h) (h as { done?: HTMLCanvasElement }).done = cv; this.render(); });
+      }
+    }
+  }
+  setOnion(o: Partial<Editor['onion']>) {
+    Object.assign(this.onion, o);
+    localStorage.setItem('onion', JSON.stringify(this.onion));
+    this.render();
+  }
+
+  /* ================= 화면비·세이프 영역 ================= */
+  /** 컷 안에 들어가는 화면비 영역 */
+  aspectRect(c: Cut): { x: number; y: number; w: number; h: number } {
+    const r = ASPECTS[this.guide.aspect];
+    if (!r) return { x: 0, y: 0, w: c.w, h: c.h };
+    let w = c.w, h = c.w / r;
+    if (h > c.h) { h = c.h; w = c.h * r; }
+    return { x: (c.w - w) / 2, y: (c.h - h) / 2, w, h };
+  }
+  private paintGuide(g: CanvasRenderingContext2D, c: Cut) {
+    const R = this.aspectRect(c);
+    const px = 1 / this.scale;
+    g.save();
+    if (this.guide.aspect) {
+      g.fillStyle = 'rgba(0,0,0,0.45)';
+      g.beginPath();
+      g.rect(0, 0, c.w, c.h);
+      g.rect(R.x, R.y, R.w, R.h);
+      g.fill('evenodd');
+      g.strokeStyle = 'rgba(255,200,0,0.9)';
+      g.lineWidth = 2 * px;
+      g.strokeRect(R.x, R.y, R.w, R.h);
+      g.fillStyle = 'rgba(255,200,0,0.95)';
+      g.font = `bold ${12 * px}px sans-serif`;
+      g.textBaseline = 'top';
+      g.fillText(this.guide.aspect, R.x + 4 * px, R.y + 4 * px);
+    }
+    if (this.guide.safe) {
+      g.setLineDash([6 * px, 4 * px]);
+      g.lineWidth = 1.5 * px;
+      for (const [k, col, lab] of [[0.9, 'rgba(0,170,255,0.85)', '액션 세이프 90%'], [0.8, 'rgba(255,80,160,0.85)', '타이틀 세이프 80%']] as const) {
+        const w = R.w * k, h = R.h * k;
+        g.strokeStyle = col;
+        g.strokeRect(R.x + (R.w - w) / 2, R.y + (R.h - h) / 2, w, h);
+        g.fillStyle = col;
+        g.font = `${11 * px}px sans-serif`;
+        g.textBaseline = 'top';
+        g.fillText(lab, R.x + (R.w - w) / 2 + 4 * px, R.y + (R.h - h) / 2 + 3 * px);
+      }
+      g.setLineDash([]);
+    }
+    if (this.guide.center) {
+      g.strokeStyle = 'rgba(0,0,0,0.35)';
+      g.lineWidth = 1 * px;
+      g.beginPath();
+      for (const k of [1 / 3, 2 / 3]) {
+        g.moveTo(R.x + R.w * k, R.y); g.lineTo(R.x + R.w * k, R.y + R.h);
+        g.moveTo(R.x, R.y + R.h * k); g.lineTo(R.x + R.w, R.y + R.h * k);
+      }
+      g.stroke();
+      const cx = R.x + R.w / 2, cy = R.y + R.h / 2, s = Math.min(R.w, R.h) * 0.04;
+      g.strokeStyle = 'rgba(229,57,53,0.9)';
+      g.lineWidth = 1.5 * px;
+      g.beginPath();
+      g.moveTo(cx - s, cy); g.lineTo(cx + s, cy); g.moveTo(cx, cy - s); g.lineTo(cx, cy + s);
+      g.stroke();
+    }
+    g.restore();
+  }
+  setGuide(o: Partial<Editor['guide']>) {
+    Object.assign(this.guide, o);
+    localStorage.setItem('guide', JSON.stringify(this.guide));
+    this.render();
+  }
+
+  /* ================= 카메라 움직임 ================= */
+  private camBox(c: Cut, r: CamRect) { const h = (r.w * c.h) / c.w; return { x: r.x - r.w / 2, y: r.y - h / 2, w: r.w, h }; }
+  ensureCam(): Cam | null {
+    const c = this.cut;
+    if (!c) return null;
+    if (!c.cam) {
+      const before = null;
+      c.cam = defaultCam(c);
+      this.ev.cam?.(before);
+      this.contentChanged();
+    }
+    return c.cam;
+  }
+  removeCam() {
+    const c = this.cut;
+    if (!c?.cam) return;
+    const before = JSON.parse(JSON.stringify(c.cam));
+    c.cam = null;
+    this.ev.cam?.(before);
+    this.contentChanged();
+  }
+  private paintCam(g: CanvasRenderingContext2D, c: Cut) {
+    const cam = c.cam;
+    if (!cam) return;
+    const px = 1 / this.scale;
+    const edit = this.tool === 'camera';
+    const A = this.camBox(c, cam.a), B = this.camBox(c, cam.b);
+    g.save();
+    g.globalAlpha = edit ? 1 : 0.55;
+    // 중간 프레임들
+    g.strokeStyle = 'rgba(80,80,80,0.5)';
+    g.lineWidth = 1 * px;
+    g.setLineDash([4 * px, 4 * px]);
+    for (const k of [0.25, 0.5, 0.75]) {
+      const w = cam.a.w * Math.pow(cam.b.w / cam.a.w, k), x = cam.a.x + (cam.b.x - cam.a.x) * k, y = cam.a.y + (cam.b.y - cam.a.y) * k;
+      const r = this.camBox(c, { x, y, w });
+      g.strokeRect(r.x, r.y, r.w, r.h);
+    }
+    g.setLineDash([]);
+    for (const [r, col, lab] of [[A, '#2e9d4a', '시작'], [B, '#e53935', '끝']] as const) {
+      g.strokeStyle = col;
+      g.lineWidth = 3 * px;
+      g.strokeRect(r.x, r.y, r.w, r.h);
+      g.fillStyle = col;
+      g.font = `bold ${14 * px}px sans-serif`;
+      g.textBaseline = 'bottom';
+      g.fillText('🎥 ' + lab, r.x + 4 * px, r.y - 3 * px);
+      if (edit) {
+        const s = 12 * px;
+        for (const [x, y] of [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]) {
+          g.fillStyle = '#fff';
+          g.fillRect(x - s / 2, y - s / 2, s, s);
+          g.strokeStyle = col;
+          g.lineWidth = 2 * px;
+          g.strokeRect(x - s / 2, y - s / 2, s, s);
+        }
+      }
+    }
+    // 화살표: 시작 가운데 → 끝 가운데
+    const ax = cam.a.x, ay = cam.a.y, bx = cam.b.x, by = cam.b.y;
+    const L = Math.hypot(bx - ax, by - ay);
+    g.strokeStyle = '#1e88e5';
+    g.fillStyle = '#1e88e5';
+    g.lineWidth = 3 * px;
+    if (L > 4 * px) {
+      const ang = Math.atan2(by - ay, bx - ax), hs = Math.min(L * 0.4, 22 * px);
+      g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx - Math.cos(ang) * hs * 0.6, by - Math.sin(ang) * hs * 0.6); g.stroke();
+      g.beginPath();
+      g.moveTo(bx, by);
+      g.lineTo(bx - Math.cos(ang - 0.45) * hs, by - Math.sin(ang - 0.45) * hs);
+      g.lineTo(bx - Math.cos(ang + 0.45) * hs, by - Math.sin(ang + 0.45) * hs);
+      g.closePath(); g.fill();
+    }
+    // 줌 표시
+    const z = cam.a.w / cam.b.w;
+    if (Math.abs(z - 1) > 0.02) {
+      g.font = `bold ${13 * px}px sans-serif`;
+      g.textBaseline = 'top';
+      g.fillStyle = '#1e88e5';
+      g.fillText(z > 1 ? `줌 인 ×${z.toFixed(2)}` : `줌 아웃 ×${(1 / z).toFixed(2)}`, bx + 6 * px, by + 6 * px);
+    }
+    g.restore();
+  }
+  private camDown(e: PointerEvent, p: { x: number; y: number }) {
+    const c = this.cut!;
+    const cam = this.ensureCam()!;
+    const tol = (e.pointerType === 'touch' ? 22 : 12) / this.scale;
+    let hit: { which: 'a' | 'b'; mode: 'move' | 'scale' } | null = null;
+    for (const which of ['b', 'a'] as const) {
+      const r = this.camBox(c, cam[which]);
+      for (const [x, y] of [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]) {
+        if (Math.hypot(p.x - x, p.y - y) < tol) { hit = { which, mode: 'scale' }; break; }
+      }
+      if (hit) break;
+    }
+    if (!hit) {
+      for (const which of ['b', 'a'] as const) {
+        const r = this.camBox(c, cam[which]);
+        if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) { hit = { which, mode: 'move' }; break; }
+      }
+    }
+    if (!hit) return;
+    this.camDrag = { ...hit, start: { ...cam[hit.which] }, px: p.x, py: p.y, before: JSON.parse(JSON.stringify(cam)) };
+    this.drag = {
+      id: e.pointerId,
+      move: (ev) => {
+        const d = this.camDrag, cm = this.cut?.cam;
+        if (!d || !cm) return;
+        const q = this.toCut(ev);
+        const r = cm[d.which];
+        if (d.mode === 'move') { r.x = d.start.x + (q.x - d.px); r.y = d.start.y + (q.y - d.py); }
+        else {
+          // 가운데 기준으로 크기 (비율 고정)
+          const d0 = Math.max(1, Math.hypot(d.px - d.start.x, d.py - d.start.y));
+          const d1 = Math.hypot(q.x - d.start.x, q.y - d.start.y);
+          r.w = Math.max(40, Math.min(c.w * 4, d.start.w * (d1 / d0)));
+        }
+        this.render();
+      },
+      up: (_ev, cancelled) => {
+        const d = this.camDrag;
+        this.camDrag = null;
+        if (!d || !this.cut?.cam) return;
+        if (cancelled) { this.cut.cam = d.before; this.render(); return; }
+        this.ev.cam?.(d.before);
+        this.contentChanged();
+      },
+    };
+  }
+
+  /* ================= 채우기 ================= */
+  /** 보이는 그림 전체를 기준으로 닫힌 영역을 찾아, 지금 그림 레이어에 칠한다 */
+  private fillAt(p: { x: number; y: number }) {
+    const c = this.cut!;
+    const layer = this.drawTarget();
+    if (!layer?.canvas) return;
+    const X = Math.floor(p.x), Y = Math.floor(p.y);
+    if (X < 0 || Y < 0 || X >= c.w || Y >= c.h) return;
+    // 지금 화면에 보이는 그림을 한 장으로
+    const cv = document.createElement('canvas');
+    cv.width = c.w; cv.height = c.h;
+    const g = cv.getContext('2d', { willReadFrequently: true })!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.w, c.h);
+    if (this.compare === '3d' && this.refBmp) this.drawContain(g, this.refBmp, c);
+    else if (this.baseBmp && c.baseVisible) g.drawImage(this.baseBmp, 0, 0, c.w, c.h);
+    for (const l of c.layers) {
+      if (!l.visible) continue;
+      g.globalAlpha = l.opacity;
+      if (l.kind === 'draw' && l.canvas) g.drawImage(l.canvas, 0, 0);
+      else if (l.kind === 'image') { const b = this.imgBmp.get(l); if (b) drawImageLayer(g, l, b); }
+      else if (l.kind === 'text') for (const t of l.items) if (t.text) drawText(g, t);
+      g.globalAlpha = 1;
+    }
+    const src = new Uint32Array(g.getImageData(0, 0, c.w, c.h).data.buffer);
+    const W = c.w, H = c.h;
+    const t0 = src[Y * W + X];
+    const tol = this.fillTol;
+    const near = (v: number) => {
+      const dr = (v & 255) - (t0 & 255), dg = ((v >> 8) & 255) - ((t0 >> 8) & 255), db = ((v >> 16) & 255) - ((t0 >> 16) & 255);
+      return Math.abs(dr) <= tol && Math.abs(dg) <= tol && Math.abs(db) <= tol;
+    };
+    const mask = new Uint8Array(W * H);
+    const stack = [X, Y];
+    let minX = X, maxX = X, minY = Y, maxY = Y, count = 0;
+    while (stack.length) {
+      const y = stack.pop()!, x0 = stack.pop()!;
+      let x = x0;
+      while (x >= 0 && !mask[y * W + x] && near(src[y * W + x])) x--;
+      x++;
+      let up = false, dn = false;
+      while (x < W && !mask[y * W + x] && near(src[y * W + x])) {
+        mask[y * W + x] = 1; count++;
+        if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (y > 0) { const m = !mask[(y - 1) * W + x] && near(src[(y - 1) * W + x]); if (m && !up) { stack.push(x, y - 1); up = true; } else if (!m) up = false; }
+        if (y < H - 1) { const m = !mask[(y + 1) * W + x] && near(src[(y + 1) * W + x]); if (m && !dn) { stack.push(x, y + 1); dn = true; } else if (!m) dn = false; }
+        x++;
+      }
+    }
+    if (!count) return;
+    // 경계 틈이 남지 않게 1~2픽셀 넓힌다
+    const bx = Math.max(0, minX - 2), by = Math.max(0, minY - 2), bw = Math.min(W, maxX + 3) - bx, bh = Math.min(H, maxY + 3) - by;
+    const mc = document.createElement('canvas');
+    mc.width = bw; mc.height = bh;
+    const mg = mc.getContext('2d')!;
+    const id = mg.createImageData(bw, bh);
+    const col = this.color.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+    const [r, gg, b] = col ? [1, 2, 3].map((i) => parseInt(col[i], 16)) : [0, 0, 0];
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+      const gx = x + bx, gy = y + by;
+      let on = mask[gy * W + gx];
+      if (!on) for (let dy = -2; dy <= 2 && !on; dy++) for (let dx = -2; dx <= 2 && !on; dx++) {
+        const nx = gx + dx, ny = gy + dy;
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H && mask[ny * W + nx]) on = 1;
+      }
+      if (on) { const k = (y * bw + x) * 4; id.data[k] = r; id.data[k + 1] = gg; id.data[k + 2] = b; id.data[k + 3] = 255; }
+    }
+    mg.putImageData(id, 0, 0);
+    const lg = layer.canvas.getContext('2d')!;
+    const before = lg.getImageData(bx, by, bw, bh);
+    lg.drawImage(mc, bx, by);
+    const after = lg.getImageData(bx, by, bw, bh);
+    this.push({ t: 'raster', layer, x: bx, y: by, before, after });
+    layer.rev++;
+    this.contentChanged();
+  }
+
+  /* ================= 도형 (직선·화살표·네모·원) ================= */
+  private shapeDown(e: PointerEvent, p: { x: number; y: number }) {
+    this.shapeDrag = { a: p, b: p };
+    this.drag = {
+      id: e.pointerId,
+      move: (ev) => { if (this.shapeDrag) { this.shapeDrag.b = this.toCut(ev); this.render(); } },
+      up: (_ev, cancelled) => {
+        const d = this.shapeDrag;
+        this.shapeDrag = null;
+        if (!d || cancelled || Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 3) { this.render(); return; }
+        const layer = this.drawTarget();
+        if (!layer?.canvas) return;
+        const lg = layer.canvas.getContext('2d')!;
+        const c = this.cut!;
+        const before = lg.getImageData(0, 0, c.w, c.h);
+        lg.save();
+        this.shapePath(lg, d.a, d.b, this.mirror);
+        lg.restore();
+        const after = lg.getImageData(0, 0, c.w, c.h);
+        this.push({ t: 'raster', layer, x: 0, y: 0, before, after });
+        layer.rev++;
+        this.contentChanged();
+      },
+    };
+  }
+
+  private shapePath(g: CanvasRenderingContext2D, a: { x: number; y: number }, b: { x: number; y: number }, mode: MirrorMode) {
+    const w = this.sizes.pen;
+    g.strokeStyle = this.color;
+    g.fillStyle = this.color;
+    g.lineWidth = w;
+    g.lineCap = this.tip === 'square' ? 'square' : 'round';
+    g.lineJoin = this.tip === 'square' ? 'miter' : 'round';
+    this.mir(g, () => {
+      g.beginPath();
+      const k = this.shapeKind;
+      if (k === 'rect') g.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      else if (k === 'ellipse') g.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
+      else {
+        g.moveTo(a.x, a.y);
+        g.lineTo(b.x, b.y);
+      }
+      g.stroke();
+      if (k === 'arrow') {
+        const ang = Math.atan2(b.y - a.y, b.x - a.x), L = Math.max(w * 3.5, 18);
+        g.beginPath();
+        g.moveTo(b.x, b.y);
+        g.lineTo(b.x - Math.cos(ang - 0.45) * L, b.y - Math.sin(ang - 0.45) * L);
+        g.lineTo(b.x - Math.cos(ang + 0.45) * L, b.y - Math.sin(ang + 0.45) * L);
+        g.closePath();
+        g.fill();
+      }
+    }, mode);
+  }
+
+  private paintShapePreview(g: CanvasRenderingContext2D) {
+    const d = this.shapeDrag!;
+    g.save();
+    g.globalAlpha = 0.85;
+    this.shapePath(g, d.a, d.b, this.mirror);
+    g.restore();
+  }
+
+  /* ================= 올가미 선택 ================= */
+  private lassoDown(e: PointerEvent, p: { x: number; y: number }) {
+    this.lassoPath = [p];
+    this.drag = {
+      id: e.pointerId,
+      move: (ev) => { const q = this.toCut(ev); const l = this.lassoPath!; const last = l[l.length - 1]; if (Math.hypot(q.x - last.x, q.y - last.y) * this.scale > 2) { l.push(q); this.render(); } },
+      up: (_ev, cancelled) => {
+        const path = this.lassoPath;
+        this.lassoPath = null;
+        if (!path || cancelled || path.length < 3) { this.render(); return; }
+        this.lift(path);
+      },
+    };
+  }
+
+  private paintLassoPath(g: CanvasRenderingContext2D) {
+    const l = this.lassoPath!;
+    g.save();
+    g.lineWidth = 1.5 / this.scale;
+    g.setLineDash([6 / this.scale, 4 / this.scale]);
+    g.strokeStyle = '#4b8cf5';
+    g.beginPath();
+    l.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)));
+    g.stroke();
+    g.restore();
+  }
+
+  /** 올가미 안쪽 그림을 떼어 내 떠 있는 조각으로 */
+  private lift(path: { x: number; y: number }[]) {
+    const layer = this.drawTarget();
+    if (!layer?.canvas) return;
+    const c = this.cut!;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const q of path) { minX = Math.min(minX, q.x); minY = Math.min(minY, q.y); maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y); }
+    const bx = Math.max(0, Math.floor(minX)), by = Math.max(0, Math.floor(minY));
+    const bw = Math.min(c.w, Math.ceil(maxX)) - bx, bh = Math.min(c.h, Math.ceil(maxY)) - by;
+    if (bw < 2 || bh < 2) return;
+    const lg = layer.canvas.getContext('2d')!;
+    const before = lg.getImageData(0, 0, c.w, c.h);
+    const fc = document.createElement('canvas');
+    fc.width = bw; fc.height = bh;
+    const fg = fc.getContext('2d')!;
+    const trace = (g: CanvasRenderingContext2D, ox: number, oy: number) => { g.beginPath(); path.forEach((q, i) => (i ? g.lineTo(q.x - ox, q.y - oy) : g.moveTo(q.x - ox, q.y - oy))); g.closePath(); };
+    trace(fg, bx, by);
+    fg.clip();
+    fg.drawImage(layer.canvas, -bx, -by);
+    lg.save();
+    lg.globalCompositeOperation = 'destination-out';
+    trace(lg, 0, 0);
+    lg.fill();
+    lg.restore();
+    this.float = { layer, canvas: fc, x: bx, y: by, w: bw, h: bh, rot: 0, fx: 1, fy: 1, before };
+    this.ev.lasso?.(true);
+    this.render();
+  }
+
+  private floatLocal(p: { x: number; y: number }) {
+    const f = this.float!;
+    const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+    const dx = p.x - cx, dy = p.y - cy, co = Math.cos(-f.rot), si = Math.sin(-f.rot);
+    return { x: dx * co - dy * si, y: dx * si + dy * co, cx, cy };
+  }
+
+  private floatDown(e: PointerEvent, p: { x: number; y: number }) {
+    const f = this.float!;
+    const lp = this.floatLocal(p);
+    const hs = (e.pointerType === 'mouse' ? 12 : 22) / this.scale;
+    const rotH = { x: 0, y: -f.h / 2 - 30 / this.scale };
+    const g0 = { x: f.x, y: f.y, w: f.w, h: f.h, rot: f.rot };
+    let mode: 'move' | 'scale' | 'rotate' | null = null;
+    if (Math.hypot(lp.x - rotH.x, lp.y - rotH.y) < hs) mode = 'rotate';
+    else if (Math.abs(Math.abs(lp.x) - f.w / 2) < hs && Math.abs(Math.abs(lp.y) - f.h / 2) < hs) mode = 'scale';
+    else if (Math.abs(lp.x) <= f.w / 2 && Math.abs(lp.y) <= f.h / 2) mode = 'move';
+    if (!mode) { this.lassoCommit(); return; }
+    const d0 = Math.hypot(p.x - lp.cx, p.y - lp.cy) || 1, a0 = Math.atan2(p.y - lp.cy, p.x - lp.cx);
+    this.drag = {
+      id: e.pointerId,
+      move: (ev) => {
+        const q = this.toCut(ev);
+        if (mode === 'move') { f.x = g0.x + q.x - p.x; f.y = g0.y + q.y - p.y; }
+        else if (mode === 'scale') {
+          const k = Math.max(0.05, Math.hypot(q.x - lp.cx, q.y - lp.cy) / d0);
+          f.w = g0.w * k; f.h = g0.h * k; f.x = lp.cx - f.w / 2; f.y = lp.cy - f.h / 2;
+        } else f.rot = g0.rot + Math.atan2(q.y - lp.cy, q.x - lp.cx) - a0;
+        this.render();
+      },
+      up: () => this.render(),
+    };
+  }
+
+  private drawFloat(g: CanvasRenderingContext2D) {
+    const f = this.float!;
+    g.save();
+    g.translate(f.x + f.w / 2, f.y + f.h / 2);
+    g.rotate(f.rot);
+    g.scale(f.fx, f.fy);
+    g.drawImage(f.canvas, -f.w / 2, -f.h / 2, f.w, f.h);
+    g.restore();
+  }
+
+  private paintFloat(g: CanvasRenderingContext2D) {
+    const f = this.float!;
+    this.drawFloat(g);
+    const s = this.scale;
+    g.save();
+    g.translate(f.x + f.w / 2, f.y + f.h / 2);
+    g.rotate(f.rot);
+    g.strokeStyle = '#4b8cf5';
+    g.lineWidth = 1.5 / s;
+    g.setLineDash([6 / s, 4 / s]);
+    g.strokeRect(-f.w / 2, -f.h / 2, f.w, f.h);
+    g.setLineDash([]);
+    g.beginPath(); g.moveTo(0, -f.h / 2); g.lineTo(0, -f.h / 2 - 30 / s); g.stroke();
+    g.fillStyle = '#fff';
+    const hr = 7 / s;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) { g.beginPath(); g.rect((sx * f.w) / 2 - hr, (sy * f.h) / 2 - hr, hr * 2, hr * 2); g.fill(); g.stroke(); }
+    g.beginPath(); g.arc(0, -f.h / 2 - 30 / s, hr, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.restore();
+  }
+
+  lassoFlip(axis: 'x' | 'y') { if (!this.float) return; if (axis === 'x') this.float.fx *= -1; else this.float.fy *= -1; this.render(); }
+
+  /** 떠 있는 조각을 지운다 (잘라 내기) */
+  lassoDelete() { if (!this.float) return; this.float.canvas.getContext('2d')!.clearRect(0, 0, this.float.canvas.width, this.float.canvas.height); this.lassoCommit(); }
+
+  lassoCommit() {
+    const f = this.float;
+    if (!f) return;
+    this.float = null;
+    const lg = f.layer.canvas!.getContext('2d')!;
+    const c = this.cut!;
+    const fl = { ...f };
+    this.float = fl;
+    this.drawFloat(lg);
+    this.float = null;
+    const after = lg.getImageData(0, 0, c.w, c.h);
+    this.push({ t: 'raster', layer: f.layer, x: 0, y: 0, before: f.before, after });
+    f.layer.rev++;
+    this.ev.lasso?.(false);
+    this.contentChanged();
+  }
+
+  lassoCancel() {
+    const f = this.float;
+    if (!f) return;
+    this.float = null;
+    f.layer.canvas!.getContext('2d')!.putImageData(f.before, 0, 0);
+    this.ev.lasso?.(false);
+    this.render();
   }
 
   private capOf(s: NonNullable<Editor['stroke']>): CanvasLineCap { return !s.erase && this.tip === 'square' ? 'square' : 'round'; }
@@ -915,7 +1571,7 @@ export class Editor {
     const lim = e.pointerType === 'mouse' ? 14 : 26;
     for (let i = ps.vps.length - 1; i >= 0; i--) {
       const v = ps.vps[i];
-      const sx = r.left + this.ox + v.x * this.scale, sy = r.top + this.oy + v.y * this.scale;
+      const sx = r.left + this.toScreenX(v.x), sy = r.top + this.oy + v.y * this.scale;
       if (Math.hypot(e.clientX - sx, e.clientY - sy) < lim) return i;
     }
     return -1;
@@ -1280,7 +1936,7 @@ export class Editor {
     this.panel.hidden = false;
     // 글자 근처, 화면 안쪽에 패널을 띄운다
     const r = this.view.getBoundingClientRect();
-    const sx = r.left + this.ox + item.x * this.scale;
+    const sx = r.left + this.toScreenX(item.x);
     const sy = r.top + this.oy + (item.y + item.size * 1.4) * this.scale + 10;
     const pw = this.panel.offsetWidth || 300, ph = this.panel.offsetHeight || 150;
     this.panel.style.left = Math.max(8, Math.min(window.innerWidth - pw - 8, sx)) + 'px';

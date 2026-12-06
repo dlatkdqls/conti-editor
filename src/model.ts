@@ -62,6 +62,54 @@ export interface Cut {
   dialogue: string;
   duration: number;
   modified: boolean;
+  cam: Cam | null; // 카메라 움직임 (시작 프레임 → 끝 프레임)
+  status: CutStatus; // 진행 상태
+  /** 화면 표시용 이름 (같은 샷의 패널이면 C001-2). 저장하지 않고 그때그때 계산 */
+  tag: string;
+}
+
+/** 카메라 프레임: 가운데(x,y)와 폭(w), 높이는 컷 비율대로 (컷 좌표) */
+export interface CamRect { x: number; y: number; w: number }
+export interface Cam { a: CamRect; b: CamRect; ease: 'linear' | 'ease' }
+export type CutStatus = '' | 'draft' | 'fix' | 'ok';
+export const STATUS_LABEL: Record<CutStatus, string> = { '': '미지정', draft: '초안', fix: '수정 필요', ok: '확정' };
+
+export function defaultCam(c: Cut): Cam {
+  return { a: { x: c.w / 2, y: c.h / 2, w: c.w }, b: { x: c.w / 2, y: c.h / 2, w: c.w * 0.7 }, ease: 'ease' };
+}
+
+/** k(0~1) 시점의 카메라 프레임 (컷 좌표, 왼쪽 위·폭·높이) */
+export function camAt(c: Cut, k: number): { x: number; y: number; w: number; h: number } {
+  if (!c.cam) return { x: 0, y: 0, w: c.w, h: c.h };
+  const t = Math.max(0, Math.min(1, k));
+  const e = c.cam.ease === 'ease' ? t * t * (3 - 2 * t) : t;
+  const { a, b } = c.cam;
+  // 크기는 곱으로 보간해야 줌이 일정한 속도로 보인다
+  const w = a.w * Math.pow(b.w / a.w, e);
+  const x = a.x + (b.x - a.x) * e, y = a.y + (b.y - a.y) * e;
+  const h = (w * c.h) / c.w;
+  return { x: x - w / 2, y: y - h / 2, w, h };
+}
+
+/** 이어진 같은 번호 컷 = 한 샷의 패널들. 표시용 이름(tag)을 다시 매긴다 */
+export function relabel(p: Project): void {
+  let i = 0;
+  while (i < p.cuts.length) {
+    let j = i + 1;
+    while (j < p.cuts.length && p.cuts[j].no === p.cuts[i].no) j++;
+    for (let k = i; k < j; k++) p.cuts[k].tag = j - i > 1 ? `${p.cuts[k].no}-${k - i + 1}` : p.cuts[k].no;
+    i = j;
+  }
+}
+
+/** c가 들어 있는 샷의 패널들 */
+export function shotOf(p: Project, c: Cut): Cut[] {
+  const i = p.cuts.indexOf(c);
+  if (i < 0) return [c];
+  let a = i, b = i;
+  while (a > 0 && p.cuts[a - 1].no === c.no) a--;
+  while (b + 1 < p.cuts.length && p.cuts[b + 1].no === c.no) b++;
+  return p.cuts.slice(a, b + 1);
 }
 
 /** 투시: n점 투시, 소실점 위치(컷 좌표) */
@@ -73,6 +121,9 @@ export interface Project {
   cuts: Cut[];
   currentCutId: string;
   fps: number; // 초당 프레임 (기본 24)
+  bgm: Blob | null; // 전체에 까는 음악
+  bgmName: string;
+  bgmVol: number; // 0~1
 }
 
 export const uid = (): string =>
@@ -103,12 +154,12 @@ export function newCut(no: string, w = 1920, h = 1080): Cut {
     baseVisible: true,
     layers: [draw, text], // 배열 뒤쪽이 위
     activeLayerId: draw.id,
-    memo: '', dialogue: '', duration: 3, modified: false, persp: null,
+    memo: '', dialogue: '', duration: 3, modified: false, persp: null, cam: null, status: '', tag: no,
   };
 }
 
 export function newProject(): Project {
-  return { name: 'CONTI_STB', version: 1, cuts: [], currentCutId: '', fps: 24 };
+  return { name: 'CONTI_STB', version: 1, cuts: [], currentCutId: '', fps: 24, bgm: null, bgmName: '', bgmVol: 0.6 };
 }
 
 /** 빈 장면: 하얀 컷 n개로 시작 */

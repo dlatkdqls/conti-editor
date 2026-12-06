@@ -1,6 +1,7 @@
 // 재생: 컷마다 정한 시간만큼 차례로 보여 준다 (애니메틱 미리보기)
 import type { Cut } from './model';
-import { compositeCut, type Bg } from './render';
+import { shotOf, type Cut as C2, type Project } from './model';
+import { compositeCut, drawCamFrame, type Bg } from './render';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -30,6 +31,8 @@ export class Player {
   private onClose: (cut: Cut | null) => void = () => {};
   private audio: HTMLAudioElement | null = null;
   private audioCut: Cut | null = null;
+  private bgm: HTMLAudioElement | null = null;
+  private project: Project | null = null;
 
   constructor() {
     $('plPlay').addEventListener('click', () => this.toggle());
@@ -38,9 +41,9 @@ export class Player {
     $('plClose').addEventListener('click', () => this.close());
     this.cv.addEventListener('click', () => this.toggle());
     const seek = $<HTMLInputElement>('plSeek');
-    seek.addEventListener('input', () => { this.t = (+seek.value / 1000) * this.total; this.update(true); this.syncAudio(true); });
+    seek.addEventListener('input', () => { this.t = (+seek.value / 1000) * this.total; this.update(true); this.syncAudio(true); this.syncBgm(true); });
     $<HTMLInputElement>('plSubOn').addEventListener('change', () => this.update(true));
-    $<HTMLInputElement>('plSound').addEventListener('change', () => this.syncAudio(true));
+    $<HTMLInputElement>('plSound').addEventListener('change', () => { this.syncAudio(true); this.syncBgm(true); });
     window.addEventListener('keydown', (e) => {
       if ($('player').hidden) return;
       if (e.key === 'Escape') { e.preventDefault(); this.close(); }
@@ -53,8 +56,11 @@ export class Player {
     new ResizeObserver(() => { if (!$('player').hidden) this.update(true); }).observe(this.cv);
   }
 
-  open(cuts: Cut[], startCut: Cut | null, bg: Bg, fps: number, onClose: (cut: Cut | null) => void) {
+  open(project: Project, cuts: Cut[], startCut: Cut | null, bg: Bg, fps: number, onClose: (cut: Cut | null) => void) {
     if (!cuts.length) return;
+    this.project = project;
+    this.stopBgm();
+    if (project.bgm) { this.bgm = new Audio(URL.createObjectURL(project.bgm)); this.bgm.volume = project.bgmVol; this.bgm.loop = false; }
     this.cuts = cuts;
     this.bg = bg;
     this.fps = fps;
@@ -80,7 +86,7 @@ export class Player {
 
   private img(c: Cut): Promise<HTMLCanvasElement> {
     let p = this.cache.get(c);
-    if (!p) { p = compositeCut(c, 1920, this.bg); this.cache.set(c, p); }
+    if (!p) { p = compositeCut(c, c.cam ? 3200 : 1920, this.bg); this.cache.set(c, p); }
     return p;
   }
 
@@ -89,8 +95,18 @@ export class Player {
     const c = this.cuts[i];
     $<HTMLInputElement>('plSeek').value = String(this.total ? Math.round((this.t / this.total) * 1000) : 0);
     const inCut = this.t - this.starts[i];
-    $('plInfo').textContent = `${c.no}  (${i + 1}/${this.cuts.length})   컷 ${fmtTime(inCut, this.fps)} / ${fmtTime(durOf(c), this.fps)}   전체 ${fmtTime(this.t, this.fps)} / ${fmtTime(this.total, this.fps)}`;
-    if (i === this.shown && !force) return;
+    let shot = '';
+    if (this.project) {
+      const s = shotOf(this.project, c as C2);
+      if (s.length > 1) {
+        const s0 = this.cuts.indexOf(s[0]);
+        const sd = s.reduce((t, x) => t + durOf(x), 0);
+        shot = `   샷 ${c.no} ${fmtTime(s0 >= 0 ? this.t - this.starts[s0] : 0, this.fps)} / ${fmtTime(sd, this.fps)}`;
+      }
+    }
+    $('plInfo').textContent = `${c.tag || c.no}  (${i + 1}/${this.cuts.length})   컷 ${fmtTime(inCut, this.fps)} / ${fmtTime(durOf(c), this.fps)}${shot}   전체 ${fmtTime(this.t, this.fps)} / ${fmtTime(this.total, this.fps)}`;
+    if (i === this.shown && !force && !c.cam) return;
+    const fresh = i !== this.shown || force;
     this.shown = i;
     // 다음 두 컷을 미리 만들어 둔다
     for (const k of [i + 1, i + 2]) if (this.cuts[k]) this.img(this.cuts[k]);
@@ -99,14 +115,14 @@ export class Player {
     if (this.shown !== i) return;
     const r = this.cv.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    this.cv.width = Math.round(r.width * dpr);
-    this.cv.height = Math.round(r.height * dpr);
+    const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+    if (this.cv.width !== W || this.cv.height !== H) { this.cv.width = W; this.cv.height = H; }
     const g = this.cv.getContext('2d')!;
     g.fillStyle = '#000';
     g.fillRect(0, 0, this.cv.width, this.cv.height);
-    const s = Math.min(this.cv.width / im.width, this.cv.height / im.height);
-    const w = im.width * s, h = im.height * s;
-    g.drawImage(im, (this.cv.width - w) / 2, (this.cv.height - h) / 2, w, h);
+    // 카메라 움직임이 있으면 컷 안에서 프레임을 옮기며 보여 준다
+    drawCamFrame(g, im, c, (this.t - this.starts[i]) / durOf(c), this.cv.width, this.cv.height);
+    if (!fresh) return;
     const sub = $('plSub');
     const on = $<HTMLInputElement>('plSubOn').checked;
     sub.textContent = on ? c.dialogue.trim() : '';
@@ -119,11 +135,12 @@ export class Player {
     this.last = now;
     this.t += dt;
     if (this.t >= this.total) {
-      if ($<HTMLInputElement>('plLoop').checked) this.t = 0;
+      if ($<HTMLInputElement>('plLoop').checked) { this.t = 0; this.syncBgm(true); }
       else { this.t = this.total - 0.001; this.pause(); this.update(); return; }
     }
     this.update();
     this.syncAudio(false);
+    this.syncBgm(false);
     this.raf = requestAnimationFrame(this.loop);
   };
 
@@ -143,6 +160,24 @@ export class Player {
     this.audioCut = c;
   }
 
+  /** 전체 음악: 재생 위치를 지금 시간에 맞춘다 */
+  private syncBgm(force: boolean) {
+    const a = this.bgm;
+    if (!a) return;
+    const on = $<HTMLInputElement>('plSound').checked;
+    if (!this.playing || !on) { a.pause(); return; }
+    const want = this.t;
+    if (isFinite(a.duration) && want >= a.duration) { a.pause(); return; }
+    if (force || a.paused || Math.abs(a.currentTime - want) > 0.25) {
+      a.currentTime = want;
+      a.play().catch(() => {});
+    }
+  }
+  private stopBgm() {
+    if (this.bgm) { this.bgm.pause(); URL.revokeObjectURL(this.bgm.src); }
+    this.bgm = null;
+  }
+
   private stopAudio() {
     if (this.audio) { this.audio.pause(); URL.revokeObjectURL(this.audio.src); }
     this.audio = null;
@@ -156,6 +191,7 @@ export class Player {
     $('plPlay').textContent = '⏸';
     cancelAnimationFrame(this.raf);
     this.syncAudio(true);
+    this.syncBgm(true);
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -163,6 +199,7 @@ export class Player {
     this.playing = false;
     cancelAnimationFrame(this.raf);
     this.stopAudio();
+    this.bgm?.pause();
     $('plPlay').textContent = '▶';
   }
 
@@ -174,10 +211,12 @@ export class Player {
     this.t = this.starts[n];
     this.update(true);
     this.syncAudio(true);
+    this.syncBgm(true);
   }
 
   close() {
     this.pause();
+    this.stopBgm();
     $('player').hidden = true;
     const c = this.cuts[this.idxAt(this.t)] || null;
     this.cache.clear();

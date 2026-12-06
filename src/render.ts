@@ -1,5 +1,5 @@
 // 컷 합성(원본 + 레이어 + 글자)과 글자 그리기
-import type { Cut, ImageLayer, TextItem } from './model';
+import { camAt, type Cut, type ImageLayer, type TextItem } from './model';
 
 export const FONT = '"Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif';
 
@@ -108,6 +108,39 @@ export async function compositeCut(cut: Cut, maxW = 0, bg: Bg = 'base'): Promise
   return c;
 }
 
+/** 시트용: 카메라 시작(초록)·끝(빨강) 프레임과 화살표를 컷 그림 위에 (s = 컷 좌표 → 그림 배율) */
+export function drawCamOverlay(ctx: CanvasRenderingContext2D, cut: Cut, s: number): void {
+  if (!cut.cam) return;
+  const A = camAt(cut, 0), B = camAt(cut, 1);
+  const lw = Math.max(2, cut.w * s * 0.004);
+  ctx.save();
+  ctx.scale(s, s);
+  ctx.lineWidth = lw / s;
+  for (const [r, col] of [[A, '#2e9d4a'], [B, '#e53935']] as const) { ctx.strokeStyle = col; ctx.strokeRect(r.x, r.y, r.w, r.h); }
+  const ax = A.x + A.w / 2, ay = A.y + A.h / 2, bx = B.x + B.w / 2, by = B.y + B.h / 2;
+  const L = Math.hypot(bx - ax, by - ay);
+  if (L > 2) {
+    const ang = Math.atan2(by - ay, bx - ax), hs = Math.min(L * 0.4, (lw / s) * 6);
+    ctx.strokeStyle = ctx.fillStyle = '#1e88e5';
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(bx, by);
+    ctx.lineTo(bx - Math.cos(ang - 0.45) * hs, by - Math.sin(ang - 0.45) * hs);
+    ctx.lineTo(bx - Math.cos(ang + 0.45) * hs, by - Math.sin(ang + 0.45) * hs);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** 지금 프레임 그림(카메라 움직임 반영)을 대상 캔버스에 꽉 맞춰 그린다. im = 컷 전체 합성 그림 */
+export function drawCamFrame(g: CanvasRenderingContext2D, im: HTMLCanvasElement, cut: Cut, k: number, W: number, H: number): void {
+  const r = camAt(cut, k);
+  const s = im.width / cut.w;
+  const box = Math.min(W / r.w, H / r.h);
+  const dw = r.w * box, dh = r.h * box;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(im, r.x * s, r.y * s, r.w * s, r.h * s, (W - dw) / 2, (H - dh) / 2, dw, dh);
+}
+
 /** 그림 아래에 컷 번호·시간·대사·메모를 붙인 한 장 (AI에 보내기용) */
 export async function compositeAnnotated(cut: Cut, projectLabel: string, bg: Bg = 'base'): Promise<HTMLCanvasElement> {
   const img = await compositeCut(cut, 0, bg);
@@ -131,6 +164,7 @@ export async function compositeAnnotated(cut: Cut, projectLabel: string, bg: Bg 
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(img, 0, 0);
+  drawCamOverlay(ctx, cut, img.width / cut.w);
   ctx.fillStyle = '#f4f1ec';
   ctx.fillRect(0, img.height, W, footH);
   ctx.fillStyle = '#e9783c';
@@ -139,7 +173,7 @@ export async function compositeAnnotated(cut: Cut, projectLabel: string, bg: Bg 
   let y = img.height + fs * 0.6;
   ctx.fillStyle = '#111';
   ctx.font = `bold ${Math.round(fs * 1.1)}px ${FONT}`;
-  ctx.fillText(`${cut.no}  ·  ${cut.duration}초`, padX, y);
+  ctx.fillText(`${cut.tag || cut.no}  ·  ${cut.duration}초` + (cut.cam ? '  ·  🎥 카메라 이동' : ''), padX, y);
   ctx.font = `${Math.round(fs * 0.8)}px ${FONT}`;
   ctx.fillStyle = '#777';
   const lab = projectLabel;
