@@ -4345,3 +4345,75 @@ $('vcDetach').addEventListener('click', async () => {
   }, true);
   for (const ev of ['pointerdown', 'scroll', 'keydown'] as const) document.addEventListener(ev, hide, true);
 }
+
+/* ================= ★ 자주 쓰는 펜 ================= */
+interface PenPreset {
+  name: string; brush: BrushKind; size: number; color: string; pressure: boolean; tip: 'round' | 'square';
+  taperIn: number; taperOut: number; smoothing: number;
+  curveOn: boolean; curveK: number; curveFair: number; curveKeep: number; curveCorner: number;
+}
+{
+  const dlg = $<HTMLDialogElement>('dlgPresets');
+  const load = (): PenPreset[] => { try { const a = JSON.parse(localStorage.getItem('penPresets') || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+  const save = (a: PenPreset[]) => localStorage.setItem('penPresets', JSON.stringify(a));
+  const now = (name: string): PenPreset => ({
+    name, brush: editor.brush, size: editor.sizes.pen, color: editor.color, pressure: editor.pressureOn, tip: editor.tip,
+    taperIn: editor.taperIn, taperOut: editor.taperOut, smoothing: editor.smoothing,
+    curveOn: editor.curveOn, curveK: editor.curveK, curveFair: editor.curveFair, curveKeep: editor.curveKeep, curveCorner: editor.curveCorner,
+  });
+  const apply = (p: PenPreset) => {
+    if (BRUSH_KINDS.includes(p.brush)) { editor.brush = p.brush; brushSel.value = p.brush; localStorage.setItem('brush', p.brush); }
+    editor.sizes.pen = p.size;
+    brushSizes[editor.brush] = p.size;
+    localStorage.setItem('brushSizes', JSON.stringify(brushSizes));
+    setColor(p.color);
+    editor.pressureOn = p.pressure; localStorage.setItem('pressure', p.pressure ? '1' : '0'); renderPressure();
+    editor.tip = p.tip; localStorage.setItem('tip', p.tip);
+    document.querySelectorAll<HTMLInputElement>('input[name="penTip"]').forEach((r) => { r.checked = r.value === p.tip; });
+    for (const k of ['taperIn', 'taperOut', 'smoothing', 'curveK', 'curveFair', 'curveKeep', 'curveCorner'] as const) {
+      editor[k] = p[k]; localStorage.setItem(k, String(p[k]));
+    }
+    editor.curveOn = p.curveOn; localStorage.setItem('curveOn', p.curveOn ? '1' : '0');
+    renderCurve();
+    setTool('pen');
+    toast(`★ '${p.name}' 펜으로 바꿨습니다`, 1500);
+  };
+  const render = () => {
+    const list = $('presetList');
+    list.innerHTML = '';
+    const a = load();
+    if (!a.length) { list.innerHTML = '<p class="dim small">아직 없습니다. 지금 펜을 맞춰 두고 이름을 적어 저장하세요.</p>'; return; }
+    a.forEach((p, i) => {
+      const row = document.createElement('div');
+      row.className = 'presetrow';
+      const b = document.createElement('button');
+      b.className = 'presetbtn';
+      b.innerHTML = `<i style="background:${p.color}"></i><b></b><span class="dim small"></span>`;
+      b.querySelector('b')!.textContent = p.name;
+      b.querySelector('span')!.textContent = `${BRUSHES[p.brush]?.label || p.brush} · ${p.size}px${p.curveOn ? ' · 〰' + p.curveK : ''}`;
+      b.addEventListener('click', () => { apply(p); dlg.close(); });
+      const up = document.createElement('button');
+      up.textContent = '⟳';
+      up.title = '지금 펜으로 덮어쓰기';
+      up.addEventListener('click', () => { const x = load(); x[i] = now(p.name); save(x); render(); toast(`'${p.name}'을 지금 펜으로 바꿨습니다`); });
+      const del = document.createElement('button');
+      del.textContent = '🗑';
+      del.title = '지우기';
+      del.addEventListener('click', () => { if (!confirm(`'${p.name}' 펜을 지울까요?`)) return; save(load().filter((_, j) => j !== i)); render(); });
+      row.append(b, up, del);
+      list.appendChild(row);
+    });
+  };
+  $('btnPresets').addEventListener('click', () => { render(); dlg.showModal(); });
+  $('presetClose').addEventListener('click', () => dlg.close());
+  $('presetAdd').addEventListener('click', () => {
+    const inp = $<HTMLInputElement>('presetName');
+    const a = load();
+    const name = inp.value.trim() || `펜 ${a.length + 1}`;
+    a.push(now(name));
+    save(a);
+    inp.value = '';
+    render();
+    toast(`★ '${name}' 저장`);
+  });
+}

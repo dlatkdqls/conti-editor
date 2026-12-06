@@ -357,3 +357,8 @@ input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="
 @keyframes eraseHold { to { background-size: 100% 100%; } }
 [data-tool="eraser"] { touch-action: none; user-select: none; -webkit-user-select: none; }
 .rotinfo { position: absolute; right: 8px; bottom: 26px; font-size: 12px; padding: 3px 8px; border-radius: 12px; background: #8e24aa; color: #fff; border: 0; z-index: 3; }
+#presetList { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; max-height: 50vh; overflow: auto; }
+.presetrow { display: flex; gap: 6px; }
+.presetbtn { flex: 1; display: flex; align-items: center; gap: 8px; text-align: left; padding: 8px 10px; }
+.presetbtn i { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #888; flex: none; }
+.presetbtn span { margin-left: auto; }

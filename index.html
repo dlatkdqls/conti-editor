@@ -20,6 +20,7 @@
       <button data-tool="pen" class="tool on" title="펜 (P)">✏️<span class="lbl"> 펜</span></button>
       <select id="brushKind" title="붓 종류 (고르면 펜으로 바뀜)"></select>
       <button id="btnPenOpt" class="icon" title="펜 설정: 시작·끝 굵기, 손떨림 보정, 곡선 정리 세기">⚙</button>
+      <button id="btnPresets" class="icon" title="자주 쓰는 펜: 붓·굵기·색·곡선 정리 값을 저장해 두고 한 번에 불러오기">★</button>
       <button id="btnCurve" class="icon" title="곡선 정리: 펜을 떼면 웨이브·곡선을 매끈하게 (켜면 파랑, 세기는 ⚙)">〰</button>
       <button data-tool="eraser" class="tool" title="지우개 (E) · 길게 누르면 지금 레이어 비우기">🧽<span class="lbl"> 지우개</span></button>
       <button data-tool="text" class="tool" title="글자 (T)">🔤<span class="lbl"> 글자</span></button>
@@ -597,6 +598,14 @@
       <button id="newCancel">취소</button>
       <button id="newGo" class="primary">새로 만들기</button>
     </div>
+  </dialog>
+
+  <dialog id="dlgPresets">
+    <h3>★ 자주 쓰는 펜</h3>
+    <p class="dim small">누르면 그 펜으로 바뀝니다 (붓·굵기·색·필압·펜 설정·곡선 정리 모두)</p>
+    <div id="presetList"></div>
+    <div class="row"><input id="presetName" type="text" placeholder="이름 (예: 밑그림용)" /><button id="presetAdd" class="primary">＋ 지금 펜 저장</button></div>
+    <div class="row end"><button id="presetClose">닫기</button></div>
   </dialog>
 
   <dialog id="dlgPenOpt">
