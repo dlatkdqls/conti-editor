@@ -4557,10 +4557,13 @@ interface PenPreset {
 }
 
 /* ================= ☁ 구글 드라이브 이어하기 ================= */
+// 공개용 클라이언트 ID (비밀 아님 — 승인된 주소에서만 로그인 창이 열린다). 다른 ID를 쓰려면 대화창에서 바꾼다
+const DEFAULT_GCLIENT = '986506485797-5cgn1oq8epebvpgodsckmulspeo5mk3p.apps.googleusercontent.com';
+const gClient = () => localStorage.getItem('gClientId') || DEFAULT_GCLIENT;
 let lastInput = Date.now();
 for (const ev of ['pointerdown', 'pointermove', 'keydown']) window.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
 const sync = new DriveSync({
-  clientId: () => localStorage.getItem('gClientId') || '',
+  clientId: gClient,
   getProject: () => project,
   applyProject: async (p) => {
     const cur = project.currentCutId;
@@ -4602,14 +4605,14 @@ setInterval(async () => {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && sync.ok) sync.peek().catch(() => {}); });
 const dlgSync = $<HTMLDialogElement>('dlgSync');
 function openSync() {
-  $<HTMLInputElement>('syClient').value = localStorage.getItem('gClientId') || '';
+  $<HTMLInputElement>('syClient').value = gClient();
   $<HTMLInputElement>('syAuto').checked = localStorage.getItem('syncAuto') !== '0';
   $('syOrigin').textContent = location.origin;
   renderSync();
   dlgSync.showModal();
 }
 $('mnSync').addEventListener('click', () => { dlgMenu.close(); openSync(); });
-$('btnSync').addEventListener('click', () => { if (!sync.state.linked || !localStorage.getItem('gClientId')) openSync(); else void syncNow(true); });
+$('btnSync').addEventListener('click', () => { if (!sync.state.linked) openSync(); else void syncNow(true); });
 $('syClose').addEventListener('click', () => dlgSync.close());
 $<HTMLInputElement>('syClient').addEventListener('change', (e) => localStorage.setItem('gClientId', (e.target as HTMLInputElement).value.trim()));
 $<HTMLInputElement>('syAuto').addEventListener('change', (e) => localStorage.setItem('syncAuto', (e.target as HTMLInputElement).checked ? '1' : '0'));
