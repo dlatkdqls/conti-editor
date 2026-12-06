@@ -4605,7 +4605,8 @@ setInterval(async () => {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && sync.ok) sync.peek().catch(() => {}); });
 const dlgSync = $<HTMLDialogElement>('dlgSync');
 function openSync() {
-  $<HTMLInputElement>('syClient').value = gClient();
+  $<HTMLInputElement>('syClient').value = localStorage.getItem('gClientId') || '';
+  $<HTMLInputElement>('syClient').placeholder = DEFAULT_GCLIENT;
   $<HTMLInputElement>('syAuto').checked = localStorage.getItem('syncAuto') !== '0';
   $('syOrigin').textContent = location.origin;
   renderSync();
@@ -4614,10 +4615,11 @@ function openSync() {
 $('mnSync').addEventListener('click', () => { dlgMenu.close(); openSync(); });
 $('btnSync').addEventListener('click', () => { if (!sync.state.linked) openSync(); else void syncNow(true); });
 $('syClose').addEventListener('click', () => dlgSync.close());
-$<HTMLInputElement>('syClient').addEventListener('change', (e) => localStorage.setItem('gClientId', (e.target as HTMLInputElement).value.trim()));
+const setClient = () => { const v = $<HTMLInputElement>('syClient').value.trim(); if (v) localStorage.setItem('gClientId', v); else localStorage.removeItem('gClientId'); };
+$<HTMLInputElement>('syClient').addEventListener('change', setClient);
 $<HTMLInputElement>('syAuto').addEventListener('change', (e) => localStorage.setItem('syncAuto', (e.target as HTMLInputElement).checked ? '1' : '0'));
 $('syConnect').addEventListener('click', async () => {
-  localStorage.setItem('gClientId', $<HTMLInputElement>('syClient').value.trim());
+  setClient();
   try { await sync.connect(); toast('☁ 구글 드라이브에 연결했습니다'); await syncNow(true); } catch (e) { toast('☁ ' + (e as Error).message, 5000); }
 });
 $('syNow').addEventListener('click', () => void syncNow(true));

@@ -623,8 +623,6 @@
     <h3>☁ 구글 드라이브 이어하기</h3>
     <p class="small">PC와 탭이 <b>내 구글 드라이브</b>의 "콘티편집기_동기화" 폴더를 같이 씁니다. 한쪽에서 작업하면 올라가고, 다른 쪽에서 열면 받아서 이어 합니다. 같은 컷을 양쪽에서 고쳤으면 덮어쓰지 않고 둘 다 남깁니다.</p>
     <p class="dim small">이 앱이 만든 파일만 볼 수 있는 권한(drive.file)만 씁니다. 드라이브의 다른 파일은 보지 않습니다.</p>
-    <label class="col small">구글 클라이언트 ID <span class="dim">(처음 한 번 — 만드는 법은 아래)</span>
-      <input id="syClient" type="text" placeholder="1234…apps.googleusercontent.com" /></label>
     <div class="row wrap">
       <button id="syConnect" class="primary">구글 연결</button>
       <button id="syNow">지금 맞추기 (올리기·받기)</button>
@@ -634,7 +632,10 @@
     <div id="syRemote" class="col small"></div>
     <label class="small"><input id="syAuto" type="checkbox" /> 자동으로 올리기 (저장할 때마다) · 쉬는 동안 다른 기기 변경 받기</label>
     <p id="syState" class="small"></p>
-    <details class="small"><summary>클라이언트 ID 만드는 법 (10분, 처음 한 번)</summary>
+    <details class="small"><summary>고급: 구글 클라이언트 ID (이미 넣어 두었으니 보통은 건드리지 않습니다)</summary>
+      <label class="col">클라이언트 ID <span class="dim">(비우면 기본 ID를 씁니다)</span>
+        <input id="syClient" type="text" placeholder="1234…apps.googleusercontent.com" /></label>
+      <p class="dim">다른 ID를 새로 만들 때만:</p>
       <ol>
         <li>console.cloud.google.com 에 내 구글 계정으로 들어가 새 프로젝트를 만듭니다 (이름 아무거나).</li>
         <li>"API 및 서비스 → 라이브러리"에서 <b>Google Drive API</b>를 찾아 "사용"을 누릅니다.</li>
