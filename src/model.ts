@@ -50,6 +50,8 @@ export interface Cut {
   baseName: string;
   ref: Blob | null; // 비교용 그림
   refName: string;
+  sound: Blob | null; // 이 컷에서 나올 소리 (대사·효과음·음악)
+  soundName: string;
   thumb: Blob | null;
   thumbUrl: string;
   baseVisible: boolean;
@@ -66,6 +68,7 @@ export interface Project {
   version: number; // Vxx
   cuts: Cut[];
   currentCutId: string;
+  fps: number; // 초당 프레임 (기본 24)
 }
 
 export const uid = (): string =>
@@ -92,7 +95,7 @@ export function newCut(no: string, w = 1920, h = 1080): Cut {
   const draw = newDrawLayer('그림');
   return {
     id: uid(), no, w, h,
-    base: null, baseName: '', ref: null, refName: '', thumb: null, thumbUrl: '',
+    base: null, baseName: '', ref: null, refName: '', sound: null, soundName: '', thumb: null, thumbUrl: '',
     baseVisible: true,
     layers: [draw, text], // 배열 뒤쪽이 위
     activeLayerId: draw.id,
@@ -101,7 +104,7 @@ export function newCut(no: string, w = 1920, h = 1080): Cut {
 }
 
 export function newProject(): Project {
-  return { name: 'CONTI_STB', version: 1, cuts: [], currentCutId: '' };
+  return { name: 'CONTI_STB', version: 1, cuts: [], currentCutId: '', fps: 24 };
 }
 
 /** 빈 장면: 하얀 컷 n개로 시작 */

@@ -26,16 +26,21 @@
     <div class="group" id="tools">
       <button data-tool="select" class="tool" title="선택: 이미지 옮기기·크기·회전 (V)">👆 선택</button>
       <button data-tool="pen" class="tool on" title="펜 (P)">✏️ 펜</button>
+      <select id="brushKind" title="붓 종류 (고르면 펜으로 바뀜)"></select>
+      <button id="btnPenOpt" class="icon" title="펜 설정: 시작·끝 굵기, 손떨림 보정">⚙</button>
       <button data-tool="eraser" class="tool" title="지우개 (E)">🧽 지우개</button>
       <button data-tool="text" class="tool" title="글자 (T)">🔤 글자</button>
       <button data-tool="hand" class="tool" title="화면 이동 (H)">✋ 이동</button>
+      <button data-tool="picker" class="tool" title="스포이드: 화면에서 색 집기 (I · PC는 펜 상태에서 Alt+클릭)">🧪 스포이드</button>
     </div>
     <label class="group sizebox" title="펜·지우개 크기">
       <span class="dotbox"><span id="sizeDot" class="sizedot"></span></span>
       <input id="size" type="range" min="1" max="80" value="6" />
       <span id="sizeVal">6</span>
     </label>
+    <button id="btnPressure" class="tool" title="S펜 필압 켜기/끄기 (끄면 늘 같은 굵기)">필압 켬</button>
     <div class="group" id="swatches"></div>
+    <button id="btnAddColor" class="icon" title="지금 색을 팔레트에 추가 (팔레트 색을 길게 누르거나 오른쪽 클릭하면 지우기)">＋🎨</button>
     <input id="color" type="color" value="#e53935" title="색상 고르기" />
     <span class="sep"></span>
     <button id="btnUndo" title="실행 취소 (Ctrl+Z)">↶</button>
@@ -48,6 +53,7 @@
       <button id="btnPaste" title="클립보드 이미지 붙여넣기 (Ctrl+V)">📋 붙여넣기</button>
     </div>
     <span class="grow"></span>
+    <button id="btnPlay" class="accent" title="지금 컷부터 재생 (컷마다 정한 시간대로)">▶ 재생</button>
     <button id="btnNew" title="빈 장면으로 새로 만들기">📄 새로 만들기</button>
     <button id="btnImport" title="이미지·폴더 불러오기">📂 불러오기</button>
     <button id="btnSave" title="프로젝트 저장 (Ctrl+S)">💾 저장</button>
@@ -91,7 +97,21 @@
       <section class="box">
         <h3>컷 정보</h3>
         <label class="row">컷 번호 <input id="cutNo" /></label>
-        <label class="row">시간(초) <input id="cutDur" type="number" min="0" step="0.5" /></label>
+        <div class="row wrap durrow">
+          <label class="row">시간 <input id="cutDur" type="number" min="0" step="0.1" title="초" /> 초</label>
+          <label class="row">= <input id="cutFrames" type="number" min="1" step="1" title="프레임" /> 프레임</label>
+          <label class="row">@ <select id="projFps" title="초당 프레임 (프로젝트 전체)"><option>24</option><option>25</option><option>30</option></select> fps</label>
+        </div>
+        <p class="dim small" id="totalDur"></p>
+        <div class="soundbox">
+          <div class="row"><b class="small">🔊 사운드</b><span id="soundName" class="dim small grow"></span></div>
+          <div class="row wrap">
+            <button id="sndAdd" title="이 컷에 소리 파일 넣기 (mp3·wav·m4a 등)">＋ 넣기</button>
+            <button id="sndPlay" title="미리 듣기">▶</button>
+            <button id="sndFit" title="컷 길이를 소리 길이에 맞추기">길이 맞추기</button>
+            <button id="sndDel" title="소리 빼기">✕</button>
+          </div>
+        </div>
         <label class="col">대사 <textarea id="cutDialogue" rows="3"></textarea></label>
         <label class="col">메모 (고칠 점) <textarea id="cutMemo" rows="4"></textarea></label>
         <label class="row small"><input id="cutModified" type="checkbox" /> 고친 컷으로 표시</label>
@@ -221,6 +241,18 @@
     </div>
   </dialog>
 
+  <dialog id="dlgPenOpt">
+    <h3>⚙ 펜 설정</h3>
+    <label class="col small">시작을 가늘게 <span class="dim">(0 = 처음부터 같은 굵기)</span>
+      <span class="row"><input id="optTaperIn" type="range" min="0" max="100" /><b id="optTaperInV"></b></span></label>
+    <label class="col small">끝을 가늘게 <span class="dim">(펜을 떼면 적용)</span>
+      <span class="row"><input id="optTaperOut" type="range" min="0" max="100" /><b id="optTaperOutV"></b></span></label>
+    <label class="col small">손떨림 보정 <span class="dim">(0 = 손 움직임 그대로 · 올릴수록 부드럽게)</span>
+      <span class="row"><input id="optSmooth" type="range" min="0" max="10" /><b id="optSmoothV"></b></span></label>
+    <p class="dim small">형광펜·연필·수채화는 시작·끝 굵기 대신 일정한 굵기로 그립니다.</p>
+    <div class="row end"><button id="optReset">기본값</button><button id="optClose" class="primary">닫기</button></div>
+  </dialog>
+
   <dialog id="dlgAsk">
     <h3>지금 작업을 저장할까요?</h3>
     <p id="askText" class="small"></p>
@@ -232,11 +264,28 @@
     </div>
   </dialog>
 
+  <div id="player" hidden>
+    <canvas id="plCanvas" title="누르면 멈춤/재생"></canvas>
+    <div id="plSub" class="plsub" hidden></div>
+    <div class="plbar">
+      <button id="plPrev" title="이전 컷 (←)">⏮</button>
+      <button id="plPlay" title="재생/멈춤 (스페이스)">⏸</button>
+      <button id="plNext" title="다음 컷 (→)">⏭</button>
+      <input id="plSeek" type="range" min="0" max="1000" value="0" />
+      <label class="small"><input id="plSubOn" type="checkbox" checked /> 대사</label>
+      <label class="small"><input id="plLoop" type="checkbox" /> 반복</label>
+      <label class="small"><input id="plSound" type="checkbox" checked /> 소리</label>
+      <button id="plClose" title="닫기 (Esc)">✕ 닫기</button>
+      <div id="plInfo" class="plinfo"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
   <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busyText">처리 중…</span></div>
 
   <input id="fileImages" type="file" accept="image/*" multiple hidden />
   <input id="fileInsert" type="file" accept="image/*" multiple hidden />
+  <input id="fileSound" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac" hidden />
   <input id="fileProject" type="file" accept=".ddsb,.zip,application/zip,application/octet-stream" hidden />
   <script type="module" src="./src/main.ts"></script>
 </body>

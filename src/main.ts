@@ -4,6 +4,8 @@ import { Editor, type Tool, type ViewMode } from './editor';
 import * as st from './storage';
 import { guessProjectName, pickLatest } from './importer';
 import { compositeCut, type Bg } from './render';
+import { BRUSHES, BRUSH_KINDS, type BrushKind } from './brushes';
+import { Player, durOf, fmtTime } from './player';
 import { baseName, exportPdf, exportPngs, notesText } from './exporter';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -21,7 +23,9 @@ const editor = new Editor($('view') as HTMLCanvasElement, $('cmpCanvas') as HTML
   },
   zoom: (pct) => { $('zoomInfo').textContent = editor.cut ? `${pct}%` : ''; },
   pen: () => { updatePenInfo(); toast('S펜을 찾았습니다. 이제 손가락은 화면 이동·확대만 합니다.'); },
+  pick: (hex) => { setColor(hex); setTool(lastTool); toast(`색을 집었습니다: ${hex}`); },
 });
+let lastTool: Tool = 'pen';
 
 /* ================= 공통 ================= */
 let toastTimer = 0;
@@ -47,8 +51,8 @@ const current = (): Cut | null => project.cuts.find((c) => c.id === project.curr
 /* ================= 저장 안 한 변경 확인 ================= */
 /** 프로젝트 내용을 짧게 요약한 서명. 파일로 저장·열기 직후의 서명과 다르면 "저장 안 한 변경"이 있다 */
 function projectSig(p: Project): string {
-  return JSON.stringify([p.name, p.cuts.map((c) => [
-    c.id, c.no, c.memo, c.dialogue, c.duration, c.modified, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.baseVisible,
+  return JSON.stringify([p.name, p.fps, p.cuts.map((c) => [
+    c.id, c.no, c.memo, c.dialogue, c.duration, c.modified, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.sound?.size ?? 0, c.baseVisible,
     c.layers.map((l) => [l.id, l.visible, l.opacity, l.kind === 'draw' ? [l.blob?.size ?? 0, l.rev !== l.savedRev]
       : l.kind === 'image' ? [l.x, l.y, l.w, l.h, l.rot] : l.items]),
   ])]);
@@ -129,9 +133,10 @@ function cutEl(c: Cut): HTMLElement {
   const img = d.querySelector('img')!;
   if (c.thumbUrl) img.src = c.thumbUrl;
   d.querySelector('.no')!.textContent = c.no;
-  d.querySelector('.dur')!.textContent = `${c.duration}초`;
+  d.querySelector('.dur')!.textContent = durLabel(c);
   if (c.modified) d.insertAdjacentHTML('beforeend', '<span class="mod">수정</span>');
   if (c.ref) d.insertAdjacentHTML('beforeend', '<span class="ref">비교</span>');
+  if (c.sound) d.querySelector('.meta')!.insertAdjacentHTML('beforeend', '<span class="snd" title="사운드 있음">🔊</span>');
   d.addEventListener('click', () => selectCut(c.id));
   setupDrag(d.querySelector('.handle') as HTMLElement, c);
   return d;
@@ -149,7 +154,7 @@ function updateCutThumbLight(c: Cut) {
   const el = cutsEl.querySelector(`[data-id="${c.id}"]`);
   if (!el) return;
   el.querySelector('.no')!.textContent = c.no;
-  el.querySelector('.dur')!.textContent = `${c.duration}초`;
+  el.querySelector('.dur')!.textContent = durLabel(c);
   const mod = el.querySelector('.mod');
   if (c.modified && !mod) el.insertAdjacentHTML('beforeend', '<span class="mod">수정</span>');
   if (!c.modified && mod) mod.remove();
@@ -261,7 +266,8 @@ function fillCutInfo() {
   const c = current();
   for (const el of [cutNo, cutDur, cutDia, cutMemo, cutMod]) el.disabled = !c;
   cutNo.value = c?.no || '';
-  cutDur.value = c ? String(c.duration) : '';
+  cutDur.value = c ? String(round3(c.duration)) : '';
+  fillFrames();
   cutDia.value = c?.dialogue || '';
   cutMemo.value = c?.memo || '';
   cutMod.checked = !!c?.modified;
@@ -278,7 +284,118 @@ function onInfo(fn: (c: Cut) => void, markMod = true) {
   };
 }
 cutNo.addEventListener('input', onInfo((c) => { c.no = cutNo.value.trim() || c.no; }, false));
-cutDur.addEventListener('input', onInfo((c) => { const v = parseFloat(cutDur.value); if (!isNaN(v)) c.duration = v; }));
+cutDur.addEventListener('input', onInfo((c) => { const v = parseFloat(cutDur.value); if (!isNaN(v) && v >= 0) c.duration = v; fillFrames(); }));
+/* ---- 시간: 초 ↔ 프레임 ---- */
+const cutFrames = $<HTMLInputElement>('cutFrames');
+const projFps = $<HTMLSelectElement>('projFps');
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
+const fpsOf = () => project.fps || 24;
+function durLabel(c: Cut) { return `${round3(c.duration)}초 · ${Math.round(c.duration * fpsOf())}f`; }
+function fillFrames() {
+  const c = current();
+  fillSound();
+  cutFrames.disabled = !c;
+  cutFrames.value = c ? String(Math.round(c.duration * fpsOf())) : '';
+  projFps.value = String(fpsOf());
+  const total = project.cuts.reduce((t, x) => t + durOf(x), 0);
+  $('totalDur').textContent = project.cuts.length ? `전체 ${project.cuts.length}컷 · ${fmtTime(total, fpsOf())} (${Math.round(total * fpsOf())}프레임)` : '';
+}
+cutFrames.addEventListener('input', onInfo((c) => {
+  const f = parseInt(cutFrames.value, 10);
+  if (!isNaN(f) && f >= 0) { c.duration = round3(f / fpsOf()); cutDur.value = String(c.duration); }
+  fillFrames();
+}));
+projFps.addEventListener('change', () => {
+  project.fps = +projFps.value || 24;
+  fillFrames();
+  renderCuts();
+  scheduleSave();
+});
+
+/* ---- 컷 사운드 ---- */
+let previewAudio: HTMLAudioElement | null = null;
+function stopPreview() {
+  if (previewAudio) { previewAudio.pause(); URL.revokeObjectURL(previewAudio.src); previewAudio = null; }
+  $('sndPlay').textContent = '▶';
+}
+function fillSound() {
+  const c = current();
+  $('soundName').textContent = c?.sound ? c.soundName || '소리' : '없음';
+  for (const id of ['sndPlay', 'sndFit', 'sndDel']) ($(id) as HTMLButtonElement).disabled = !c?.sound;
+  ($('sndAdd') as HTMLButtonElement).disabled = !c;
+  $('sndAdd').textContent = c?.sound ? '바꾸기' : '＋ 넣기';
+}
+function audioDuration(b: Blob): Promise<number> {
+  return new Promise((res) => {
+    const a = new Audio();
+    const url = URL.createObjectURL(b);
+    a.preload = 'metadata';
+    a.onloadedmetadata = () => { res(isFinite(a.duration) ? a.duration : 0); URL.revokeObjectURL(url); };
+    a.onerror = () => { res(0); URL.revokeObjectURL(url); };
+    a.src = url;
+  });
+}
+$('sndAdd').addEventListener('click', () => $('fileSound').click());
+$<HTMLInputElement>('fileSound').addEventListener('change', async (e) => {
+  const inp = e.target as HTMLInputElement;
+  const f = inp.files?.[0];
+  inp.value = '';
+  const c = current();
+  if (!f || !c) return;
+  const blob = new Blob([await f.arrayBuffer()], { type: f.type || 'audio/mpeg' });
+  const len = await audioDuration(blob);
+  if (!len) { toast('이 소리 파일은 재생할 수 없는 형식입니다 (mp3·wav·m4a 추천)', 4000); return; }
+  stopPreview();
+  c.sound = blob;
+  c.soundName = f.name;
+  c.modified = true;
+  fillCutInfo();
+  renderCuts();
+  scheduleSave();
+  const longer = len > durOf(c) + 0.05;
+  toast(`🔊 ${f.name} (${round3(len)}초)` + (longer ? ' · 컷보다 길어요. "길이 맞추기"로 컷 길이를 늘릴 수 있습니다' : ''), 4000);
+});
+$('sndPlay').addEventListener('click', () => {
+  const c = current();
+  if (previewAudio) { stopPreview(); return; }
+  if (!c?.sound) return;
+  previewAudio = new Audio(URL.createObjectURL(c.sound));
+  previewAudio.onended = stopPreview;
+  previewAudio.play().catch(() => stopPreview());
+  $('sndPlay').textContent = '⏹';
+});
+$('sndFit').addEventListener('click', async () => {
+  const c = current();
+  if (!c?.sound) return;
+  const len = await audioDuration(c.sound);
+  if (!len) return;
+  // 프레임 단위로 올림
+  c.duration = round3(Math.ceil(len * fpsOf() - 0.001) / fpsOf());
+  c.modified = true;
+  fillCutInfo();
+  renderCuts();
+  scheduleSave();
+  toast(`컷 길이를 ${c.duration}초 (${Math.round(c.duration * fpsOf())}프레임)로 맞췄습니다`);
+});
+$('sndDel').addEventListener('click', () => {
+  const c = current();
+  if (!c?.sound || !confirm(`이 컷의 소리(${c.soundName})를 뺄까요?`)) return;
+  stopPreview();
+  c.sound = null;
+  c.soundName = '';
+  fillCutInfo();
+  renderCuts();
+  scheduleSave();
+});
+
+/* ---- 재생 ---- */
+const player = new Player();
+$('btnPlay').addEventListener('click', () => {
+  editor.commitTextEdit();
+  if (!project.cuts.length) { toast('재생할 컷이 없습니다'); return; }
+  stopPreview();
+  player.open(project.cuts, current(), exportBg(), fpsOf(), (c) => { if (c) selectCut(c.id); });
+});
 cutDia.addEventListener('input', onInfo((c) => { c.dialogue = cutDia.value; }));
 cutMemo.addEventListener('input', onInfo((c) => { c.memo = cutMemo.value; }));
 cutMod.addEventListener('change', onInfo((c) => { c.modified = cutMod.checked; }, false));
@@ -367,14 +484,42 @@ function setColor(c: string) {
   editor.applyColorToSelection();
   localStorage.setItem('color', c);
 }
-for (const c of SWATCHES) {
-  const b = document.createElement('button');
-  b.dataset.c = c;
-  b.style.background = c;
-  b.title = c;
-  b.addEventListener('click', () => setColor(c));
-  sw.appendChild(b);
+/* ---- 팔레트: 기본 색 + 내가 넣은 색 ---- */
+function loadPalette(): string[] {
+  try { const a = JSON.parse(localStorage.getItem('palette') || '[]'); return Array.isArray(a) ? a : []; } catch { return []; }
 }
+function renderSwatches() {
+  sw.innerHTML = '';
+  const mine = loadPalette();
+  for (const c of [...SWATCHES, ...mine]) {
+    const b = document.createElement('button');
+    b.dataset.c = c;
+    b.style.background = c;
+    const own = mine.includes(c) && !SWATCHES.includes(c);
+    b.title = own ? `${c} (길게 누르거나 오른쪽 클릭: 팔레트에서 지우기)` : c;
+    if (own) b.classList.add('mine');
+    b.addEventListener('click', () => setColor(c));
+    if (own) b.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!confirm(`${c} 색을 팔레트에서 지울까요?`)) return;
+      localStorage.setItem('palette', JSON.stringify(loadPalette().filter((x) => x !== c)));
+      renderSwatches();
+    });
+    b.classList.toggle('on', c === editor.color);
+    sw.appendChild(b);
+  }
+}
+renderSwatches();
+$('btnAddColor').addEventListener('click', () => {
+  const c = editor.color.toLowerCase();
+  const mine = loadPalette();
+  if (SWATCHES.includes(c) || mine.includes(c)) { toast('이미 팔레트에 있는 색입니다'); return; }
+  mine.push(c);
+  while (mine.length > 24) mine.shift();
+  localStorage.setItem('palette', JSON.stringify(mine));
+  renderSwatches();
+  toast(`팔레트에 ${c} 을(를) 넣었습니다`);
+});
 colorIn.addEventListener('input', () => setColor(colorIn.value));
 
 function setTool(t: Tool) {
@@ -383,10 +528,12 @@ function setTool(t: Tool) {
   if (t !== 'select') editor.selImg = null;
   editor.render();
   editor.tool = t;
+  if (t !== 'picker') lastTool = t;
   document.querySelectorAll<HTMLElement>('#tools .tool').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+  $('view').style.cursor = t === 'picker' ? 'crosshair' : '';
   if (t === 'pen' || t === 'eraser') { sizeIn.min = '1'; sizeIn.max = t === 'pen' ? '80' : '200'; sizeIn.value = String(editor.sizes[t]); }
   else if (t === 'text') { sizeIn.min = '8'; sizeIn.max = '200'; sizeIn.value = String(editor.textSize); }
-  sizeIn.disabled = t === 'hand' || t === 'select';
+  sizeIn.disabled = t === 'hand' || t === 'select' || t === 'picker';
   updateSizeDot();
 }
 document.querySelectorAll<HTMLElement>('#tools .tool').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool as Tool)));
@@ -394,6 +541,7 @@ sizeIn.addEventListener('input', () => {
   const v = +sizeIn.value;
   if (editor.tool === 'pen' || editor.tool === 'eraser') editor.sizes[editor.tool] = v;
   else if (editor.tool === 'text') editor.textSize = v;
+  if (editor.tool === 'pen') { brushSizes[editor.brush] = v; localStorage.setItem('brushSizes', JSON.stringify(brushSizes)); }
   updateSizeDot();
   localStorage.setItem('sizes', JSON.stringify({ ...editor.sizes, text: editor.textSize }));
 });
@@ -405,6 +553,60 @@ function updateSizeDot() {
   dot.style.width = dot.style.height = d + 'px';
   dot.style.background = editor.tool === 'eraser' ? '#fff' : editor.color;
 }
+/* ---- 붓 종류 · 필압 ---- */
+let brushSizes: Partial<Record<BrushKind, number>> = {};
+try { brushSizes = JSON.parse(localStorage.getItem('brushSizes') || '{}') || {}; } catch { /* 무시 */ }
+const brushSel = $<HTMLSelectElement>('brushKind');
+for (const k of BRUSH_KINDS) {
+  const o = document.createElement('option');
+  o.value = k;
+  o.textContent = BRUSHES[k].label;
+  brushSel.appendChild(o);
+}
+brushSel.value = editor.brush;
+brushSel.addEventListener('change', () => {
+  const k = brushSel.value as BrushKind;
+  editor.brush = k;
+  localStorage.setItem('brush', k);
+  editor.sizes.pen = brushSizes[k] ?? BRUSHES[k].size;
+  setTool('pen');
+});
+function renderPressure() {
+  const b = $('btnPressure');
+  b.textContent = editor.pressureOn ? '필압 켬' : '필압 끔';
+  b.classList.toggle('on', editor.pressureOn);
+}
+$('btnPressure').addEventListener('click', () => {
+  editor.pressureOn = !editor.pressureOn;
+  localStorage.setItem('pressure', editor.pressureOn ? '1' : '0');
+  renderPressure();
+  toast(editor.pressureOn ? '필압 켬: 세게 누르면 굵게' : '필압 끔: 늘 같은 굵기');
+});
+renderPressure();
+
+/* ---- 펜 설정: 시작·끝 굵기, 손떨림 보정 ---- */
+const dlgPenOpt = $<HTMLDialogElement>('dlgPenOpt');
+const penOpts: [string, 'taperIn' | 'taperOut' | 'smoothing'][] = [['optTaperIn', 'taperIn'], ['optTaperOut', 'taperOut'], ['optSmooth', 'smoothing']];
+function renderPenOpt() {
+  for (const [id, key] of penOpts) {
+    $<HTMLInputElement>(id).value = String(editor[key]);
+    $(id + 'V').textContent = String(editor[key]);
+  }
+}
+for (const [id, key] of penOpts) {
+  $<HTMLInputElement>(id).addEventListener('input', () => {
+    editor[key] = +$<HTMLInputElement>(id).value;
+    localStorage.setItem(key, String(editor[key]));
+    renderPenOpt();
+  });
+}
+$('btnPenOpt').addEventListener('click', () => { renderPenOpt(); dlgPenOpt.showModal(); });
+$('optClose').addEventListener('click', () => dlgPenOpt.close());
+$('optReset').addEventListener('click', () => {
+  for (const [, key] of penOpts) { editor[key] = 0; localStorage.setItem(key, '0'); }
+  renderPenOpt();
+});
+
 $('btnUndo').addEventListener('click', () => editor.undo());
 $('btnRedo').addEventListener('click', () => editor.redo());
 
@@ -861,6 +1063,7 @@ const typing = () => {
   return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'color'].includes((a as HTMLInputElement).type)));
 };
 window.addEventListener('keydown', (e) => {
+  if (!$('player').hidden) return;
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); saveProjectFile(false); return; }
   if (typing()) { if (e.key === 'Escape') editor.commitTextEdit(); return; }
@@ -872,6 +1075,8 @@ window.addEventListener('keydown', (e) => {
   else if (k === 't') setTool('text');
   else if (k === 'h') setTool('hand');
   else if (k === 'v') setTool('select');
+  else if (k === 'i') setTool('picker');
+  else if (k === 'enter') $('btnPlay').click();
   else if (k === '0') editor.fit();
   else if (k === ' ') { editor.spaceDown = true; e.preventDefault(); }
   else if (k === 'delete' || k === 'backspace') editor.deleteSelectedText();
@@ -903,6 +1108,7 @@ async function start() {
   try {
     const s = JSON.parse(localStorage.getItem('sizes') || 'null');
     if (s) { editor.sizes.pen = s.pen || 6; editor.sizes.eraser = s.eraser || 30; editor.textSize = s.text || 48; }
+    if (brushSizes[editor.brush]) editor.sizes.pen = brushSizes[editor.brush]!;
   } catch { /* 무시 */ }
   setColor(localStorage.getItem('color') || '#e53935');
   setTool('pen');

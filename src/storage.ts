@@ -62,6 +62,7 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     id: c.id, no: c.no, w: c.w, h: c.h,
     base: ref(c.id + '.base', c.base), baseName: c.baseName,
     ref: ref(c.id + '.ref', c.ref), refName: c.refName,
+    sound: ref(c.id + '.snd', c.sound), soundName: c.soundName,
     thumb: ref(c.id + '.thumb', c.thumb),
     baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
     memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified,
@@ -74,7 +75,7 @@ function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     ),
   }));
   return {
-    json: { format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, currentCutId: p.currentCutId, cuts },
+    json: { format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, fps: p.fps, currentCutId: p.currentCutId, cuts },
     blobs,
   };
 }
@@ -95,13 +96,14 @@ function deserialize(j: any, getBlob: (key: string) => Blob | null): Project {
       id: c.id, no: c.no, w: c.w, h: c.h,
       base: c.base ? getBlob(c.base) : null, baseName: c.baseName || '',
       ref: c.ref ? getBlob(c.ref) : null, refName: c.refName || '',
+      sound: c.sound ? getBlob(c.sound) : null, soundName: c.soundName || '',
       thumb, thumbUrl: thumb ? URL.createObjectURL(thumb) : '',
       baseVisible: c.baseVisible !== false,
       layers, activeLayerId: c.activeLayerId || layers[0]?.id || '',
       memo: c.memo || '', dialogue: c.dialogue || '', duration: c.duration ?? 3, modified: !!c.modified,
     } as Cut;
   });
-  return { name: j.name || 'CONTI_STB', version: j.version || 1, cuts, currentCutId: j.currentCutId || cuts[0]?.id || '' };
+  return { name: j.name || 'CONTI_STB', version: j.version || 1, cuts, currentCutId: j.currentCutId || cuts[0]?.id || '', fps: j.fps || 24 };
 }
 
 /* ---------------- 앱 안 자동 저장 ---------------- */
@@ -130,7 +132,7 @@ export async function loadAutosave(): Promise<Project | null> {
   const blobs = new Map<string, Blob>();
   const keys: string[] = [];
   for (const c of j.cuts || []) {
-    for (const k of [c.base, c.ref, c.thumb]) if (k) keys.push(k);
+    for (const k of [c.base, c.ref, c.thumb, c.sound]) if (k) keys.push(k);
     for (const l of c.layers || []) if (l.blob) keys.push(l.blob);
   }
   for (const k of keys) {
@@ -147,8 +149,17 @@ export async function clearAutosave(): Promise<void> {
 }
 
 /* ---------------- .ddsb 파일 ---------------- */
-const extOf = (b: Blob) => (b.type === 'image/jpeg' ? 'jpg' : b.type === 'image/webp' ? 'webp' : 'png');
-const mimeOf = (name: string) => (/\.jpe?g$/i.test(name) ? 'image/jpeg' : /\.webp$/i.test(name) ? 'image/webp' : 'image/png');
+const EXT: Record<string, string> = {
+  'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/png': 'png',
+  'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav',
+  'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm', 'audio/flac': 'flac',
+};
+const MIME: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', png: 'image/png',
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', webm: 'audio/webm', flac: 'audio/flac', snd: 'application/octet-stream',
+};
+const extOf = (b: Blob) => EXT[b.type] || (b.type.startsWith('audio/') ? 'snd' : 'png');
+const mimeOf = (name: string) => MIME[(name.match(/\.(\w+)$/)?.[1] || '').toLowerCase()] || 'image/png';
 
 export async function projectToFile(p: Project): Promise<Blob> {
   await flushProject(p);
