@@ -196,10 +196,37 @@ export function outline(s: Shape, step: number): P2[] {
  * 양 끝은 그대로. step 간격으로 촘촘히 돌려준다
  */
 export function cleanCurve(pts: P2[], eps: number, step: number, fair = 0): P2[] {
-  const out = splineThrough(rdp(pts, eps), step);
-  if (fair <= 0) return out;
-  // 굵은 간격(eps 정도)에서 곡률을 고르게 한 뒤 다시 매끈하게 잇는다
-  return fairCurve(out, step, fair);
+  // 1) 떨림 걷기: 넓이 eps 정도로 부드럽게 하고 차이를 되먹인다 (점을 버리는 식이 아니라 고르게)
+  let X = fairCurve(pts, step, eps * 0.8, eps * 0.6);
+  // 2) 곡률 고르게: 물결 크기(반 파장)를 재서 그보다 넓게는 펴지 않는다 → 물결이 납작해지거나 들쭉날쭉해지지 않게
+  if (fair > 0) {
+    const half = halfWave(X, Math.max(step, eps));
+    const sf = Math.min(fair, half / 4);
+    if (sf > eps * 0.8) X = fairCurve(X, step, sf);
+  }
+  return X.length > 2 && dist(X[0], X[1]) > step * 2 ? splineThrough(X, step) : X;
+}
+
+/** 반 파장 길이 어림: 휘는 방향이 바뀌는 횟수로 (15도 넘게 쌓여야 방향으로 친다) */
+function halfWave(pts: P2[], h: number): number {
+  const P = resample(pts, h);
+  let len = 0;
+  for (let i = 1; i < P.length; i++) len += dist(P[i - 1], P[i]);
+  let acc = 0, sign = 0, flips = 0;
+  const lim = (15 * Math.PI) / 180;
+  for (let i = 2; i < P.length; i++) {
+    let d = Math.atan2(P[i].y - P[i - 1].y, P[i].x - P[i - 1].x) - Math.atan2(P[i - 1].y - P[i - 2].y, P[i - 1].x - P[i - 2].x);
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    acc += d;
+    if (Math.abs(acc) > lim) {
+      const sg = Math.sign(acc);
+      if (sign && sg !== sign) flips++;
+      sign = sg;
+      acc = 0;
+    }
+  }
+  return len / (flips + 1);
 }
 
 /** 길이를 따라 고른 간격으로 다시 찍는다 */
@@ -221,21 +248,24 @@ function resample(pts: P2[], h: number): P2[] {
  * 곡률 고르게 다듬기: 길이 sigma 가우스로 부드럽게 하되, 남은 차이를 되먹여(3번) 큰 물결은
  * 거의 그대로 두고 잔굴곡만 지운다 (전달 1-(1-g)^3 — 1을 넘지 않아 부풀지 않는다). 양 끝 고정
  */
-function fairCurve(pts: P2[], step: number, sigma: number): P2[] {
+function fairCurve(pts: P2[], step: number, sigma0: number, polish = 0): P2[] {
+  // 조각 길이보다 넓게 펴면 모양이 무너지므로 길이의 1/6까지만
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) len += dist(pts[i - 1], pts[i]);
+  const sigma = Math.min(sigma0, len / 6);
+  if (sigma <= step) return pts;
   const h = Math.max(step, sigma / 12);
   const P = resample(pts, h), n = P.length;
   if (n < 5) return P;
-  const s = sigma / h, R = Math.ceil(s * 3);
-  const ker = Array.from({ length: R + 1 }, (_, k) => Math.exp((-k * k) / (2 * s * s)));
-  // 양 끝 바깥은 끝점을 중심으로 뒤집어 이어 붙인다 (끝 방향 유지)
-  const at = (A: P2[], i: number): P2 => {
-    if (i < 0) { const q = A[Math.min(n - 1, -i)]; return { x: 2 * A[0].x - q.x, y: 2 * A[0].y - q.y }; }
-    if (i >= n) { const q = A[Math.max(0, 2 * (n - 1) - i)]; return { x: 2 * A[n - 1].x - q.x, y: 2 * A[n - 1].y - q.y }; }
-    return A[i];
-  };
+  // 끝으로 갈수록 펴는 폭을 서서히 줄인다 (양쪽 같은 폭만 봐서 한쪽으로 쏠려 휘지 않게, 끝점은 그대로)
+  const sOf = (sw: number) => P.map((_, i) => Math.min(sw / h, i / 3, (n - 1 - i) / 3));
+  let si = sOf(sigma);
   const blur = (A: P2[]): P2[] => A.map((_, i) => {
+    const sg = si[i];
+    if (sg < 0.3) return { x: A[i].x, y: A[i].y };
+    const r = Math.min(Math.ceil(sg * 3), i, n - 1 - i);
     let x = 0, y = 0, w = 0;
-    for (let k = -R; k <= R; k++) { const q = at(A, i + k), c = ker[Math.abs(k)]; x += q.x * c; y += q.y * c; w += c; }
+    for (let k = -r; k <= r; k++) { const q = A[i + k], c = Math.exp((-k * k) / (2 * sg * sg)); x += q.x * c; y += q.y * c; w += c; }
     return { x: x / w, y: y / w };
   });
   let X = blur(P);
@@ -244,6 +274,8 @@ function fairCurve(pts: P2[], step: number, sigma: number): P2[] {
     const B = blur(D);
     X = X.map((p, i) => ({ x: p.x + B[i].x, y: p.y + B[i].y }));
   }
+  // 마지막으로 잔물결만 살짝 (작은 폭, 큰 곡선은 거의 그대로)
+  if (polish > h) { si = sOf(Math.min(polish, sigma)); X = blur(X); }
   X[0] = P[0];
   X[n - 1] = P[n - 1];
   return X;

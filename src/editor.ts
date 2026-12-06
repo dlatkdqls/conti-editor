@@ -1920,25 +1920,32 @@ export class Editor {
     this.replacePts(s, out);
   }
 
-  /** 꺾인 점 찾기: 앞뒤 일정 길이를 본 방향이 thr도 넘게 바뀌는 곳 (가장 크게 꺾인 점 하나씩) */
+  /**
+   * 꺾인 점 찾기: 앞뒤 win 길이를 본 방향이 thr도 넘게 바뀌는 곳 (가장 크게 꺾인 점 하나씩).
+   * 둥근 물결 꼭대기는 넓게 볼수록 더 꺾여 보이지만 진짜 꺾임은 좁게 봐도 거의 같다 → 좁게 본 꺾임이 75% 이상이어야 꺾임
+   */
   private findCorners(P: Pt[], eps: number): number[] {
     if (this.curveCorner <= 0) return [];
     const thr = ((125 - this.curveCorner * 4.5) * Math.PI) / 180; // 1 → 120도, 10 → 80도, 20 → 35도
     const n = P.length, total = P[n - 1].d;
     const win = Math.max(eps * 1.5, 10 / this.scale);
-    const turn = new Float32Array(n);
-    let a = 0, b = 0;
-    for (let i = 0; i < n; i++) {
-      const d = P[i].d;
-      if (d < win || total - d < win) continue;
-      while (a < i && P[a + 1].d <= d - win) a++;
-      if (b < i) b = i;
-      while (b < n - 1 && P[b].d < d + win) b++;
-      const v1x = P[i].x - P[a].x, v1y = P[i].y - P[a].y, v2x = P[b].x - P[i].x, v2y = P[b].y - P[i].y;
-      const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
-      if (l1 < win * 0.3 || l2 < win * 0.3) continue;
-      turn[i] = Math.acos(Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2))));
-    }
+    const turnAt = (w: number) => {
+      const t = new Float32Array(n);
+      let a = 0, b = 0;
+      for (let i = 0; i < n; i++) {
+        const d = P[i].d;
+        if (d < w || total - d < w) continue;
+        while (a < i && P[a + 1].d <= d - w) a++;
+        if (b < i) b = i;
+        while (b < n - 1 && P[b].d < d + w) b++;
+        const v1x = P[i].x - P[a].x, v1y = P[i].y - P[a].y, v2x = P[b].x - P[i].x, v2y = P[b].y - P[i].y;
+        const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+        if (l1 < w * 0.3 || l2 < w * 0.3) continue;
+        t[i] = Math.acos(Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2))));
+      }
+      return t;
+    };
+    const turn = turnAt(win), near = turnAt(win / 2);
     const out: number[] = [];
     for (let i = 0; i < n; i++) {
       if (turn[i] < thr) continue;
@@ -1946,7 +1953,13 @@ export class Editor {
       let best = true;
       for (let k = i - 1; k >= 0 && P[i].d - P[k].d < win; k--) if (turn[k] > turn[i]) { best = false; break; }
       for (let k = i + 1; best && k < n && P[k].d - P[i].d < win; k++) if (turn[k] >= turn[i]) best = false;
-      if (best && (!out.length || P[i].d - P[out[out.length - 1]].d > win)) out.push(i);
+      if (!best) continue;
+      // 좁게 봐도 꺾여 있어야 (근처 몇 점 중 최대)
+      let m = 0;
+      for (let k = i; k >= 0 && P[i].d - P[k].d < win / 2; k--) m = Math.max(m, near[k]);
+      for (let k = i; k < n && P[k].d - P[i].d < win / 2; k++) m = Math.max(m, near[k]);
+      if (m < turn[i] * 0.75) continue;
+      if (!out.length || P[i].d - P[out[out.length - 1]].d > win) out.push(i);
     }
     return out;
   }
