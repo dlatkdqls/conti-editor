@@ -4183,3 +4183,55 @@ $('vcDetach').addEventListener('click', async () => {
   new ResizeObserver(fit).observe(document.body);
   fit();
 }
+
+/* ================= S펜을 가까이 대면(호버) 버튼 설명 띄우기 ================= */
+// 안드로이드는 title 말풍선이 없어서 직접 띄운다. 맨 위 층(popover)이라 열린 창 위에도 보인다.
+{
+  const tip = document.createElement('div');
+  tip.id = 'tip';
+  tip.setAttribute('popover', 'manual');
+  tip.setAttribute('role', 'tooltip');
+  document.body.appendChild(tip);
+  const canPop = typeof tip.showPopover === 'function';
+  let cur: HTMLElement | null = null, timer = 0, hideT = 0;
+  const textOf = (el: HTMLElement) => (el.getAttribute('title') || el.getAttribute('aria-label') || el.dataset.tip || '').trim();
+  const hide = () => {
+    clearTimeout(timer); clearTimeout(hideT);
+    cur = null;
+    if (tip.classList.contains('on')) { tip.classList.remove('on'); if (canPop) try { tip.hidePopover(); } catch { /* 무시 */ } }
+  };
+  const show = (el: HTMLElement) => {
+    const t = textOf(el);
+    if (!t || !el.isConnected) return;
+    tip.textContent = t;
+    if (canPop) { try { tip.hidePopover(); } catch { /* 무시 */ } try { tip.showPopover(); } catch { /* 무시 */ } }
+    tip.classList.add('on');
+    const r = el.getBoundingClientRect(), tr = tip.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let x = r.left + r.width / 2 - tr.width / 2;
+    x = Math.max(6, Math.min(vw - tr.width - 6, x));
+    let y = r.bottom + 8;
+    if (y + tr.height > vh - 6) y = r.top - tr.height - 8; // 아래 자리가 없으면 위로
+    tip.style.left = Math.round(x) + 'px';
+    tip.style.top = Math.round(Math.max(6, y)) + 'px';
+    clearTimeout(hideT);
+    hideT = window.setTimeout(hide, 6000);
+  };
+  const over = (e: PointerEvent) => {
+    if (e.pointerType !== 'pen' || e.buttons) return; // 펜이 닿지 않고 떠 있을 때만
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[title], [aria-label], [data-tip]');
+    if (el === cur) return;
+    hide();
+    if (!el || !textOf(el)) return;
+    cur = el;
+    timer = window.setTimeout(() => { if (cur === el) show(el); }, 250);
+  };
+  document.addEventListener('pointerover', over, true);
+  document.addEventListener('pointermove', over, true);
+  document.addEventListener('pointerout', (e) => {
+    if (e.pointerType !== 'pen' || !cur) return;
+    const to = e.relatedTarget as Node | null;
+    if (!to || !cur.contains(to)) hide();
+  }, true);
+  for (const ev of ['pointerdown', 'scroll', 'keydown'] as const) document.addEventListener(ev, hide, true);
+}

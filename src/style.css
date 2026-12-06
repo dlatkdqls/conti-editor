@@ -346,3 +346,6 @@ input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="
 .shbar input[type="number"] { width: 3.2em; }
 .shwrap { display: flex; justify-content: center; background: #111; padding: 6px; border-radius: 6px; margin: 6px 0; }
 #shCanvas { cursor: pointer; touch-action: manipulation; }
+/* S펜 호버 설명 */
+#tip { position: fixed; inset: auto; left: 0; top: 0; margin: 0; padding: 6px 10px; max-width: min(320px, 90vw); border: 1px solid #555; border-radius: 6px; background: #222e; color: #fff; font-size: 13px; line-height: 1.4; pointer-events: none; white-space: pre-line; box-shadow: 0 4px 12px #0008; display: none; z-index: 9999; }
+#tip.on { display: block; }
