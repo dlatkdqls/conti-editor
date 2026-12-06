@@ -1734,6 +1734,8 @@ function layoutTimeline() {
   const width = Math.max(x, (bgmLen || 0) * tlPx, clipEnd * tlPx, end * tlPx + Math.max(120, $('tlScroll').clientWidth * 0.25));
   inner.style.width = width + 'px';
   $('tlEndMk').style.left = end * tlPx + 'px';
+  $('tlInMk').style.width = tlIn() * tlPx + 'px';
+  $('tlInMk').style.display = tlIn() > 0 ? '' : 'none';
   showDur();
   renderRuler(width / tlPx);
   renderAudioTracks(start);
@@ -2013,7 +2015,9 @@ function setTlZoom(px: number, ax?: number) {
   tlZoom.value = String(Math.round(px));
   localStorage.setItem('tlZoom', String(Math.round(px)));
   layoutTimeline();
-  sc.scrollLeft = Math.max(0, t * tlPx - vx);
+  // 확대 뒤 그 시간이 다시 같은 화면 x(마우스 자리)에 오도록 스크롤을 맞춘다
+  const innerL2 = $('tlInner').getBoundingClientRect().left;
+  sc.scrollLeft = Math.max(0, sc.scrollLeft + (innerL2 + t * tlPx) - (r.left + vx));
 }
 tlZoom.addEventListener('input', () => setTlZoom(+tlZoom.value));
 $('tlZoomOut').addEventListener('click', () => setTlZoom(tlPx / 1.4));
@@ -2021,7 +2025,8 @@ $('tlZoomIn').addEventListener('click', () => setTlZoom(tlPx * 1.4));
 $('tlZoomFit').addEventListener('click', () => { const sc = $('tlScroll'); setTlZoom((sc.clientWidth - 40) / Math.max(1, tlEnd())); sc.scrollLeft = 0; });
 // Ctrl(또는 Alt)+휠 = 확대·축소 (마우스 자리 기준)
 $('tlScroll').addEventListener('wheel', (e) => {
-  if (!(e.ctrlKey || e.altKey || e.metaKey)) return;
+  // 눈금 위에서는 휠만으로, 다른 곳은 Ctrl·Alt+휠로
+  if (!(e.ctrlKey || e.altKey || e.metaKey || (e.target as HTMLElement).closest('#tlRuler'))) return;
   e.preventDefault();
   setTlZoom(tlPx * Math.pow(1.0015, -e.deltaY), e.clientX);
 }, { passive: false });
@@ -2563,10 +2568,32 @@ const tlCv = $<HTMLCanvasElement>('tlPreview');
 const cutsEnd = () => layoutCuts(project.cuts).total;
 /** 타임라인 전체 길이(재생·내보내기 구간): 정해 둔 길이, 없으면 그림·영상·사운드 중 가장 늦게 끝나는 곳 */
 function tlEnd(): number {
-  const ce = cutsEnd();
   if ((project.duration || 0) > 0) return project.duration!;
+  return contentEnd();
+}
+/** 그림·영상·사운드 중 가장 늦게 끝나는 곳 */
+function contentEnd(): number {
   const clipEnd = Math.max(0, ...[...(project.clips || []), ...(project.vclips || [])].map((k) => k.start + k.len));
-  return Math.max(ce, clipEnd);
+  return Math.max(cutsEnd(), clipEnd);
+}
+/** 인(시작점): 아웃보다 1프레임 이상 앞 */
+function tlIn(): number { return Math.max(0, Math.min(tlEnd() - 1 / fpsOf(), project.inPoint || 0)); }
+/** I·O 키 / 버튼: 재생 막대 자리를 인·아웃으로 */
+function setInOut(which: 'in' | 'out', t: number | null) {
+  const fps = fpsOf();
+  if (t === null) { if (which === 'in') project.inPoint = 0; else project.duration = 0; }
+  else {
+    const f = Math.round(t * fps) / fps;
+    if (which === 'in') {
+      project.inPoint = f;
+      if (f >= tlEnd()) project.duration = 0; // 아웃이 인보다 앞이면 아웃을 자동으로
+    } else {
+      project.duration = Math.max(f, (project.inPoint || 0) + 1 / fps);
+    }
+  }
+  layoutTimeline();
+  scheduleSave();
+  toast(which === 'in' ? `인: ${fmtTime(tlIn(), fps)}` : `아웃: ${fmtTime(tlEnd(), fps)}`, 1200);
 }
 /** 1프레임 · Shift면 설정한 프레임만큼 재생 막대 옮기기 */
 let tlStepN = Math.max(1, Math.min(999, +(localStorage.getItem('tlStepN') || 10)));
@@ -2587,9 +2614,16 @@ function parseDur(v: string, fps: number): number | null {
 }
 function showDur() {
   const inp = $<HTMLInputElement>('tlDur');
-  if (document.activeElement === inp) return;
-  inp.value = (project.duration || 0) > 0 ? fmtTime(tlEnd(), fpsOf()) : '';
-  inp.placeholder = '자동 ' + fmtTime(tlEnd(), fpsOf());
+  if (document.activeElement !== inp) {
+    inp.value = (project.duration || 0) > 0 ? fmtTime(tlEnd(), fpsOf()) : '';
+    inp.placeholder = '끝 ' + fmtTime(tlEnd(), fpsOf());
+  }
+  const ii = $<HTMLInputElement>('tlInPt');
+  if (document.activeElement !== ii) {
+    ii.value = (project.inPoint || 0) > 0 ? fmtTime(tlIn(), fpsOf()) : '';
+    ii.placeholder = '0:00+00';
+  }
+  $('tlRange').textContent = `= ${fmtTime(tlEnd() - tlIn(), fpsOf())}`;
 }
 function moveHead() {
   $('tlHead').style.left = tlp.t * tlPx + 'px';
@@ -2625,6 +2659,14 @@ $<HTMLInputElement>('tlStepN').addEventListener('change', (e) => {
   inp.value = String(tlStepN);
   localStorage.setItem('tlStepN', String(tlStepN));
 });
+$<HTMLInputElement>('tlInPt').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); });
+$<HTMLInputElement>('tlInPt').addEventListener('change', (e) => {
+  const inp = e.target as HTMLInputElement;
+  const v = parseDur(inp.value, fpsOf());
+  if (v === null) { toast('인은 초(10), 시간(0:10+05), 프레임(245f) 중 하나로 적어 주세요', 3000); showDur(); return; }
+  inp.blur();
+  setInOut('in', v > 0 ? v : null);
+});
 $<HTMLInputElement>('tlDur').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); });
 $<HTMLInputElement>('tlDur').addEventListener('change', (e) => {
   const inp = e.target as HTMLInputElement;
@@ -2632,6 +2674,7 @@ $<HTMLInputElement>('tlDur').addEventListener('change', (e) => {
   if (v === null) { toast('전체 길이는 초(30), 시간(0:30+12), 프레임(732f) 중 하나로 적어 주세요', 3000); showDur(); return; }
   const ce = cutsEnd();
   project.duration = v > 0 ? Math.max(1, Math.round(v * fpsOf())) / fpsOf() : 0;
+  if (v > 0 && project.duration <= (project.inPoint || 0)) project.duration = (project.inPoint || 0) + 1 / fpsOf();
   if (v > 0 && project.duration < ce - 1e-6) toast(`그림(${fmtTime(ce, fpsOf())})보다 짧습니다 — 재생·영상 내보내기는 ${fmtTime(project.duration, fpsOf())}에서 끊깁니다`, 3500);
   inp.blur();
   layoutTimeline();
@@ -2650,7 +2693,8 @@ function tlSeek(t: number) {
   const { total } = layoutCuts(project.cuts);
   void total;
   const fps = fpsOf();
-  tlp.t = Math.max(0, Math.min(tlEnd() - 1 / fps / 2, t));
+  // 재생 막대는 내용 끝(또는 아웃 중 늦은 곳)까지 갈 수 있다 — 아웃을 뒤로 다시 잡을 수 있게
+  tlp.t = Math.max(0, Math.min(Math.max(tlEnd(), contentEnd()) - 1 / fps / 2, t));
   moveHead();
   // 재생 막대가 화면 밖으로 나가면 따라간다
   const sc = $('tlScroll'), x = tlp.t * tlPx;
@@ -2664,9 +2708,9 @@ function tlLoop(now: number) {
   tlp.last = now;
   if (tlp.dir < 0) {
     // 거꾸로: 그림만 (소리는 거꾸로 낼 수 없어 끈다)
-    if (tlp.t <= 0) {
+    if (tlp.t <= tlIn()) {
       if (tlLoopOn) { tlp.t = tlEnd() - 1 / fpsOf(); tlSeek(tlp.t); tlp.raf = requestAnimationFrame(tlLoop); return; }
-      tlp.t = 0; tlPause(); tlSeek(0); return;
+      tlp.t = tlIn(); tlPause(); tlSeek(tlp.t); return;
     }
     tlSeek(tlp.t);
     tlp.raf = requestAnimationFrame(tlLoop);
@@ -2676,9 +2720,9 @@ function tlLoop(now: number) {
   const total = tlEnd();
   if (tlp.t >= total) {
     if (tlLoopOn) {
-      tlp.t = 0;
-      tlSeek(0);
-      tlp.audio.sync(project, project.cuts, starts, 0, true, true);
+      tlp.t = tlIn();
+      tlSeek(tlp.t);
+      tlp.audio.sync(project, project.cuts, starts, tlp.t, true, true);
       tlp.raf = requestAnimationFrame(tlLoop);
       return;
     }
@@ -2693,8 +2737,9 @@ function tlPlay(dir: 1 | -1 = 1) {
   editor.commitTextEdit();
   stopPreview();
   const { starts } = layoutCuts(project.cuts);
-  if (dir > 0 && tlp.t >= tlEnd() - 0.02) tlp.t = 0;
-  if (dir < 0 && tlp.t <= 0.02) tlp.t = tlEnd() - 1 / fpsOf();
+  // 인~아웃 구간 밖이면 구간 처음(거꾸로면 끝)부터
+  if (dir > 0 && (tlp.t >= tlEnd() - 0.02 || tlp.t < tlIn() - 1e-6)) tlp.t = tlIn();
+  if (dir < 0 && (tlp.t <= tlIn() + 0.02 || tlp.t > tlEnd())) tlp.t = tlEnd() - 1 / fpsOf();
   tlp.dir = dir;
   tlp.playing = true;
   tlp.last = performance.now();
@@ -2748,7 +2793,10 @@ $('tlPlay').addEventListener('click', () => {
   tlSeek(tlp.t);
   tlPlay();
 });
-$('tlStart').addEventListener('click', () => { tlSeek(0); if (tlp.playing && tlp.dir > 0) tlp.audio.sync(project, project.cuts, layoutCuts(project.cuts).starts, 0, true, true); });
+$('tlStart').addEventListener('click', () => { tlSeek(tlIn()); if (tlp.playing && tlp.dir > 0) tlp.audio.sync(project, project.cuts, layoutCuts(project.cuts).starts, tlp.t, true, true); });
+$('tlSetIn').addEventListener('click', () => setInOut('in', tlp.t));
+$('tlSetOut').addEventListener('click', () => setInOut('out', tlp.t));
+$('tlClrIO').addEventListener('click', () => { project.inPoint = 0; project.duration = 0; layoutTimeline(); scheduleSave(); toast('인·아웃을 지웠습니다 (처음~끝 전체)', 1500); });
 $('tlEdit').addEventListener('click', () => tlExit(true));
 $('tlPreview').addEventListener('click', () => { if (tlp.playing) tlPause(); else tlPlay(); });
 function scrubSnd() {
@@ -3497,7 +3545,7 @@ function renderVidOpts() {
   $('vidCustom').hidden = $<HTMLSelectElement>('vidSize').value !== 'custom';
   if (!mp4) return;
   const cuts = scopeCuts();
-  const sec = cuts.length === project.cuts.length ? tlEnd() : cuts.reduce((t, c) => t + durOf(c), 0); // 모든 컷이면 전체 길이 구간
+  const sec = cuts.length === project.cuts.length ? tlEnd() - tlIn() : cuts.reduce((t, c) => t + durOf(c), 0); // 모든 컷이면 인~아웃 구간
   const snd = cuts.filter((c) => c.sound).length;
   const mode = $<HTMLSelectElement>('vidMode').value;
   const [vw, vh] = vidSize();
@@ -3540,6 +3588,7 @@ async function buildExport(): Promise<File[] | null> {
       vclips: cuts.length === project.cuts.length ? (project.vclips || []).filter((k) => !project.mute?.vtr?.[k.track]) : [],
       // 모든 컷을 내보낼 때는 타임라인 '전체 길이'까지 (그림 뒤 사운드·영상 포함)
       endSec: cuts.length === project.cuts.length ? tlEnd() : undefined,
+      startSec: cuts.length === project.cuts.length ? tlIn() : undefined,
     };
     const name = baseName(project);
     if (mode === 'old') {
@@ -3693,6 +3742,8 @@ window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
   if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); doRedo(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // 타임라인이 열려 있으면 I·O = 인·아웃 (Shift = 지우기). 스포이드는 버튼으로
+  if ((k === 'i' || k === 'o') && !tl.hidden) { e.preventDefault(); setInOut(k === 'i' ? 'in' : 'out', e.shiftKey ? null : tlp.t); return; }
   if (k === 'p' || k === 'b') setTool('pen');
   else if (k === 'e') setTool('eraser');
   else if (k === 't') setTool('text');
