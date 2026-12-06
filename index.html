@@ -162,6 +162,7 @@
           <p class="dim">예: ABC_EP01_LAY_V02_C001.png → 컷 C001 (같은 컷은 가장 높은 버전만)</p>
         </div>
         <div id="zoomInfo" class="zoominfo"></div>
+        <button id="rotInfo" class="rotinfo" hidden title="화면이 돌아가 있습니다 · 누르면 바로 세우기 (그림은 그대로)"></button>
         <div id="tlPreviewWrap" hidden><canvas id="tlPreview"></canvas><div id="tlPrevSub" class="plsub" hidden></div></div>
       </div>
     </section>
@@ -275,6 +276,8 @@
         <h3>✋ 입력</h3>
         <label class="row small"><input id="touchOff" type="checkbox" /> 터치 끄기 (그림 칸은 펜으로만, 손가락 이동·확대도 안 함)</label>
         <label class="row small"><input id="fingerDraw" type="checkbox" /> 손가락으로도 그리기</label>
+        <label class="row small"><input id="rotGesture" type="checkbox" /> 두 손가락으로 화면 돌리기 (0·90도 근처면 딱 맞춤)</label>
+        <p class="dim small">두 손가락 톡 = 되돌리기 · 세 손가락 톡 = 다시 하기</p>
         <p class="dim small" id="penInfo">S펜을 쓰면 손가락·손바닥은 자동으로 화면 이동만 합니다.</p>
       </section>
     </aside>

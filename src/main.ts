@@ -24,6 +24,13 @@ const editor = new Editor($('view') as HTMLCanvasElement, $('cmpCanvas') as HTML
     scheduleSave();
   },
   history: () => updateUndoBtns(),
+  tap: (n) => { if (n === 2) { void doUndo(); toast('↶ 되돌리기 (두 손가락 톡)', 900); } else { void doRedo(); toast('↷ 다시 하기 (세 손가락 톡)', 900); } },
+  rotated: (deg) => {
+    const b = $('rotInfo');
+    const d = Math.round(((deg % 360) + 360) % 360);
+    b.hidden = d === 0 || d === 360;
+    b.textContent = `⟲ ${d > 180 ? d - 360 : d}° 바로 세우기`;
+  },
   zoom: (pct) => { $('zoomInfo').textContent = editor.cut ? `${pct}%` : ''; },
   pen: () => { updatePenInfo(); toast('S펜을 찾았습니다. 이제 손가락은 화면 이동·확대만 합니다.'); },
   pick: (hex) => { setColor(hex); setTool(lastTool); toast(`색을 집었습니다: ${hex}`); },
@@ -2757,6 +2764,12 @@ function setTouchOff(on: boolean, say = false) {
 setTouchOff(localStorage.getItem('touchOff') === '1');
 touchOffIn.addEventListener('change', () => setTouchOff(touchOffIn.checked, true));
 $('btnTouchOff').addEventListener('click', () => setTouchOff(!editor.touchOff, true));
+$('rotInfo').addEventListener('click', () => editor.setRotation(0));
+{
+  const rg = $<HTMLInputElement>('rotGesture');
+  rg.checked = editor.rotGesture;
+  rg.addEventListener('change', () => { editor.rotGesture = rg.checked; localStorage.setItem('rotGesture', rg.checked ? '1' : '0'); });
+}
 function updatePenInfo() {
   $('penInfo').textContent = editor.penSeen
     ? (editor.fingerDraw ? 'S펜 감지됨. 손가락으로도 그립니다 (두 손가락은 이동·확대).' : 'S펜 감지됨. 손가락·손바닥은 화면 이동·확대만 합니다.')

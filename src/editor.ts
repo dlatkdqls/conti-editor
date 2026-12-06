@@ -41,6 +41,10 @@ export interface EditorEvents {
   pick: (hex: string) => void;
   shape?: (name: string) => void;
   mirrorMoved?: () => void;
+  /** 손가락 톡: 2 = 되돌리기, 3 = 다시 하기 */
+  tap?: (fingers: number) => void;
+  /** 화면 회전이 바뀜 (도) */
+  rotated?: (deg: number) => void;
   lasso?: (active: boolean) => void;
   /** 우클릭으로 객체를 골랐을 때 (null = 빈 곳) */
   picked?: (l: Layer | null) => void;
@@ -96,6 +100,11 @@ export class Editor {
   mirrorAt: { x: number; y: number } = (() => { try { const v = JSON.parse(localStorage.getItem('mirrorAt') || ''); if (isFinite(v.x) && isFinite(v.y)) return v; } catch { /* 없음 */ } return { x: 0.5, y: 0.5 }; })();
   /** 화면만 좌우로 뒤집어 보기 */
   flipView = false;
+  /** 화면 회전(라디안) — 그림은 그대로, 보는 각도만. 두 손가락으로 돌린다 */
+  rot = 0;
+  rotGesture = localStorage.getItem('rotGesture') !== '0';
+  /** 손가락 톡 판정 */
+  private tapS: { t0: number; max: number; moved: boolean; start: Map<number, { x: number; y: number }>; view: { scale: number; ox: number; oy: number; rot: number } } | null = null;
   /** 투시 스냅: 선을 소실점 방향으로 */
   perspSnap = localStorage.getItem('perspSnap') === '1';
   shapeKind: ShapeKind = (['line', 'arrow', 'rect', 'ellipse'].includes(localStorage.getItem('shapeKind') || '') ? localStorage.getItem('shapeKind') : 'line') as ShapeKind;
@@ -138,7 +147,7 @@ export class Editor {
 
   // 입력 상태
   private touches = new Map<number, { x: number; y: number }>();
-  private gesture: { cx: number; cy: number; dist: number; scale: number; ox: number; oy: number } | null = null;
+  private gesture: { cx: number; cy: number; dist: number; scale: number; ox: number; oy: number; a: number; rot: number; lx: number; ly: number } | null = null;
   private stroke: {
     id: number; layer: DrawLayer; erase: boolean; pts: Pt[]; kind: BrushKind;
     pattern: CanvasPattern | string | null; bristles: string[];
@@ -434,6 +443,9 @@ export class Editor {
     const r = this.view.getBoundingClientRect();
     if (!this.cut || !r.width) return;
     const m = 24;
+    const hadRot = this.rot !== 0;
+    this.rot = 0;
+    if (hadRot) this.ev.rotated?.(0);
     this.scale = Math.min((r.width - m * 2) / this.cut.w, (r.height - m * 2) / this.cut.h);
     this.ox = (r.width - this.cut.w * this.scale) / 2;
     this.oy = (r.height - this.cut.h * this.scale) / 2;
@@ -460,7 +472,7 @@ export class Editor {
     g.fillRect(0, 0, this.view.width, this.view.height);
     const c = this.cut;
     if (c) {
-      g.setTransform(this.dpr * this.scale, 0, 0, this.dpr * this.scale, this.dpr * this.ox, this.dpr * this.oy);
+      this.viewTransform(g);
       if (this.flipView) { g.translate(c.w, 0); g.scale(-1, 1); }
       g.shadowColor = 'rgba(0,0,0,0.5)';
       g.shadowBlur = 12;
@@ -528,7 +540,7 @@ export class Editor {
       g.textAlign = 'start';
       return;
     }
-    g.setTransform(this.dpr * this.scale, 0, 0, this.dpr * this.scale, this.dpr * this.ox, this.dpr * this.oy);
+    this.viewTransform(g);
     g.fillStyle = '#fff';
     g.fillRect(0, 0, c.w, c.h);
     this.drawContain(g, this.refBmp, c);
@@ -544,11 +556,35 @@ export class Editor {
   /* ================= 입력 ================= */
   private toCut(e: { clientX: number; clientY: number }) {
     const r = this.view.getBoundingClientRect();
-    const x = (e.clientX - r.left - this.ox) / this.scale;
-    return { x: this.flipView && this.cut ? this.cut.w - x : x, y: (e.clientY - r.top - this.oy) / this.scale };
+    const dx = e.clientX - r.left - this.ox, dy = e.clientY - r.top - this.oy;
+    const co = Math.cos(this.rot), si = Math.sin(this.rot);
+    const x = (co * dx + si * dy) / this.scale, y = (-si * dx + co * dy) / this.scale;
+    return { x: this.flipView && this.cut ? this.cut.w - x : x, y };
   }
-  /** 컷 좌표 → 캔버스 영역 기준 화면 좌표 */
-  private toScreenX(x: number): number { return this.ox + (this.flipView && this.cut ? this.cut.w - x : x) * this.scale; }
+  /** 컷 좌표 → 캔버스 영역 기준 화면 좌표 (회전·뒤집어 보기 포함) */
+  private toScreen(x: number, y: number) {
+    const fx = this.flipView && this.cut ? this.cut.w - x : x;
+    const co = Math.cos(this.rot) * this.scale, si = Math.sin(this.rot) * this.scale;
+    return { x: this.ox + co * fx - si * y, y: this.oy + si * fx + co * y };
+  }
+  /** 캔버스에 화면 변환(배율·회전·이동)을 건다 */
+  private viewTransform(g: CanvasRenderingContext2D) {
+    const k = this.dpr * this.scale, co = Math.cos(this.rot) * k, si = Math.sin(this.rot) * k;
+    g.setTransform(co, si, -si, co, this.dpr * this.ox, this.dpr * this.oy);
+  }
+  /** 화면 회전을 정한다 (가운데 기준) */
+  setRotation(rad: number) {
+    const r = this.view.getBoundingClientRect();
+    const cx = r.width / 2, cy = r.height / 2;
+    // 화면 가운데 아래 있던 컷 점이 그대로 가운데 오게
+    const dx = cx - this.ox, dy = cy - this.oy, d = rad - this.rot, co = Math.cos(d), si = Math.sin(d);
+    this.ox = cx - (co * dx - si * dy);
+    this.oy = cy - (si * dx + co * dy);
+    this.rot = rad;
+    this.autoFit = false;
+    this.ev.rotated?.((rad * 180) / Math.PI);
+    this.render();
+  }
 
   private onDown(e: PointerEvent) {
     if (!this.cut) return;
@@ -577,7 +613,9 @@ export class Editor {
     }
     if (type === 'touch') {
       if (this.penDown) return; // 펜을 쓰는 동안 손바닥 무시
+      if (!this.touches.size) this.tapS = { t0: performance.now(), max: 0, moved: false, start: new Map(), view: { scale: this.scale, ox: this.ox, oy: this.oy, rot: this.rot } };
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.tapS) { this.tapS.start.set(e.pointerId, { x: e.clientX, y: e.clientY }); this.tapS.max = Math.max(this.tapS.max, this.touches.size); }
       const fingerDraws = this.fingerDraw || !this.penSeen;
       if (this.touches.size >= 2) {
         if (this.stroke) this.cancelStroke();
@@ -625,6 +663,8 @@ export class Editor {
     }
     if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const st = this.tapS?.start.get(e.pointerId);
+      if (st && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 14) this.tapS!.moved = true;
       if (this.gesture) { this.moveGesture(); return; }
     }
     if (this.panDrag && this.panDrag.id === e.pointerId) {
@@ -673,6 +713,18 @@ export class Editor {
       if (this.gesture) {
         if (this.touches.size === 0) this.gesture = null;
         else this.startGesture();
+      }
+      // 두·세 손가락으로 짧게 톡 (움직이지 않고 0.35초 안) → 되돌리기·다시 하기
+      if (!this.touches.size && this.tapS) {
+        const t = this.tapS;
+        this.tapS = null;
+        if (!cancelled && !t.moved && t.max >= 2 && t.max <= 3 && performance.now() - t.t0 < 350) {
+          // 톡 하는 사이 살짝 움직인 화면은 되돌려 놓는다
+          Object.assign(this, { scale: t.view.scale, ox: t.view.ox, oy: t.view.oy, rot: t.view.rot });
+          this.render();
+          this.ev.tap?.(t.max);
+          return;
+        }
       }
     }
     if (this.panDrag && this.panDrag.id === e.pointerId) {
@@ -744,7 +796,11 @@ export class Editor {
     const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length - r.left;
     const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length - r.top;
     const dist = pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
-    this.gesture = { cx, cy, dist, scale: this.scale, ox: this.ox, oy: this.oy };
+    const a = pts.length > 1 ? Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) : 0;
+    // 손가락 가운데 아래 점 (회전 전, 배율 1 기준)
+    const dx = cx - this.ox, dy = cy - this.oy, co = Math.cos(this.rot), si = Math.sin(this.rot);
+    const lx = (co * dx + si * dy) / this.scale, ly = (-si * dx + co * dy) / this.scale;
+    this.gesture = { cx, cy, dist, scale: this.scale, ox: this.ox, oy: this.oy, a, rot: this.rot, lx, ly };
   }
 
   private moveGesture() {
@@ -758,11 +814,22 @@ export class Editor {
       const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       ns = Math.min(16, Math.max(0.05, g.scale * (d / g.dist)));
     }
-    const k = ns / g.scale;
+    let nr = g.rot;
+    if (this.rotGesture && pts.length > 1) {
+      nr = g.rot + (Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) - g.a);
+      // 0·90·180·270도 근처(7도 안)면 딱 맞춘다
+      const q = Math.round(nr / (Math.PI / 2)) * (Math.PI / 2);
+      if (Math.abs(nr - q) < (7 * Math.PI) / 180) nr = q;
+      nr = Math.atan2(Math.sin(nr), Math.cos(nr));
+    }
+    const rotChanged = Math.abs(nr - this.rot) > 1e-6;
     this.scale = ns;
+    this.rot = nr;
     this.autoFit = false;
-    this.ox = cx - (g.cx - g.ox) * k;
-    this.oy = cy - (g.cy - g.oy) * k;
+    const co = Math.cos(nr) * ns, si = Math.sin(nr) * ns;
+    this.ox = cx - (co * g.lx - si * g.ly);
+    this.oy = cy - (si * g.lx + co * g.ly);
+    if (rotChanged) this.ev.rotated?.((nr * 180) / Math.PI);
     this.render();
   }
 
@@ -1082,7 +1149,7 @@ export class Editor {
   private hitMirror(e: PointerEvent): boolean {
     if (this.mirror === 'off' || !this.cut) return false;
     const r = this.view.getBoundingClientRect(), ax = this.mirAxis(this.cut);
-    const sx = r.left + this.toScreenX(ax.x), sy = r.top + this.oy + ax.y * this.scale;
+    const q = this.toScreen(ax.x, ax.y), sx = r.left + q.x, sy = r.top + q.y;
     return Math.hypot(e.clientX - sx, e.clientY - sy) < (e.pointerType === 'mouse' ? 14 : 26);
   }
 
@@ -1817,7 +1884,7 @@ export class Editor {
     const lim = e.pointerType === 'mouse' ? 14 : 26;
     for (let i = ps.vps.length - 1; i >= 0; i--) {
       const v = ps.vps[i];
-      const sx = r.left + this.toScreenX(v.x), sy = r.top + this.oy + v.y * this.scale;
+      const q = this.toScreen(v.x, v.y), sx = r.left + q.x, sy = r.top + q.y;
       if (Math.hypot(e.clientX - sx, e.clientY - sy) < lim) return i;
     }
     return -1;
@@ -2459,8 +2526,9 @@ export class Editor {
     this.panel.hidden = false;
     // 글자 근처, 화면 안쪽에 패널을 띄운다
     const r = this.view.getBoundingClientRect();
-    const sx = r.left + this.toScreenX(item.x);
-    const sy = r.top + this.oy + (item.y + item.size * 1.4) * this.scale + 10;
+    const q = this.toScreen(item.x, item.y + item.size * 1.4);
+    const sx = r.left + q.x;
+    const sy = r.top + q.y + 10;
     const pw = this.panel.offsetWidth || 300, ph = this.panel.offsetHeight || 150;
     this.panel.style.left = Math.max(8, Math.min(window.innerWidth - pw - 8, sx)) + 'px';
     this.panel.style.top = (sy + ph > window.innerHeight - 8 ? Math.max(8, sy - ph - item.size * this.scale * 2) : sy) + 'px';
