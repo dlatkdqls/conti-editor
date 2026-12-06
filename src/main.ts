@@ -1,5 +1,5 @@
 import './style.css';
-import { cutOrder, newCut, newProject, nextCutNo, uid, verTag, type Cut, type Project } from './model';
+import { cutOrder, newBlankProject, newCut, newProject, nextCutNo, uid, verTag, type Cut, type Project } from './model';
 import { Editor, type Tool, type ViewMode } from './editor';
 import * as st from './storage';
 import { guessProjectName, pickLatest } from './importer';
@@ -459,6 +459,9 @@ $<HTMLInputElement>('fileProject').addEventListener('change', async (e) => {
   });
 });
 
+/** 컷 긴 변 최대 크기 (휴대폰 사진 같은 큰 그림은 줄여서 컷을 만든다) */
+const MAX_CUT = 2400;
+
 async function importFiles(files: File[], target: 'base' | 'ref') {
   const { items, skipped } = pickLatest(files);
   if (!items.length) { toast('불러올 그림이 없습니다'); return; }
@@ -478,7 +481,8 @@ async function importFiles(files: File[], target: 'base' | 'ref') {
     const no = it.no || nextCutNo(project);
     let c = project.cuts.find((x) => x.no === no);
     if (!c) {
-      c = newCut(no, bmp.width, bmp.height);
+      const k = Math.min(1, MAX_CUT / Math.max(bmp.width, bmp.height));
+      c = newCut(no, Math.round(bmp.width * k), Math.round(bmp.height * k));
       const pos = project.cuts.findIndex((x) => cutOrder(x.no) > cutOrder(no));
       if (!it.no) project.cuts.splice(looseAt++, 0, c);
       else if (pos < 0) project.cuts.push(c);
@@ -492,8 +496,9 @@ async function importFiles(files: File[], target: 'base' | 'ref') {
       c.base = blob;
       c.baseName = it.file.name;
       if (!c.layers.some((l) => (l.kind === 'draw' && (l.blob || l.canvas)) || (l.kind === 'text' && l.items.length) || l.kind === 'image')) {
-        c.w = bmp.width;
-        c.h = bmp.height;
+        const k = Math.min(1, MAX_CUT / Math.max(bmp.width, bmp.height));
+        c.w = Math.round(bmp.width * k);
+        c.h = Math.round(bmp.height * k);
       }
     } else {
       c.ref = blob;
@@ -508,13 +513,10 @@ async function importFiles(files: File[], target: 'base' | 'ref') {
   }
   renderProjectHead();
   renderCuts();
-  const cur = current();
-  if (!cur || touched.includes(cur)) {
-    const target0 = cur && touched.includes(cur) ? cur : touched[0];
-    project.currentCutId = '';
-    editor.cut = null;
-    await selectCut(target0.id);
-  }
+  // 불러온 첫 컷으로 이동해서 바로 보이게 한다
+  project.currentCutId = '';
+  editor.cut = null;
+  await selectCut(touched[0].id);
   await saveNow();
   toast(`${target === 'base' ? '원본' : '비교용'} ${items.length}장: 새 컷 ${created}, 갱신 ${updated}` + (skipped.length ? `, 건너뜀 ${skipped.length}` : ''), 4000);
 }
@@ -764,13 +766,36 @@ $('mnClearMarks').addEventListener('click', () => {
   fillCutInfo();
   scheduleSave();
 });
-$('mnNew').addEventListener('click', async () => {
-  if (!confirm('새 프로젝트를 시작할까요?\n앱 안의 지금 작업이 지워집니다. 필요하면 먼저 💾 저장하세요.')) return;
+/* ---- 새로 만들기 (빈 장면) ---- */
+const dlgNew = $<HTMLDialogElement>('dlgNew');
+function openNew() {
   dlgMenu.close();
+  const has = project.cuts.length > 0;
+  $<HTMLInputElement>('newName').value = has ? 'NEW_STB' : project.name;
+  $('newWarn').hidden = !has;
+  $('newSaveGo').hidden = !has;
+  dlgNew.showModal();
+}
+async function doNew(saveFirst: boolean) {
+  const name = $<HTMLInputElement>('newName').value.trim().replace(/[\\/:*?"<>|\s]+/g, '_') || 'CONTI_STB';
+  const [w, h] = radio('newSize').split('x').map(Number);
+  const n = Math.max(1, Math.min(200, Math.round(+$<HTMLInputElement>('newCount').value || 1)));
+  dlgNew.close();
+  if (saveFirst) await saveProjectFile(false);
   await st.clearAutosave();
-  await setProject(newProject());
-  toast('새 프로젝트');
-});
+  const p = newBlankProject(name, w, h, n);
+  for (const c of p.cuts) await makeThumb(c);
+  await setProject(p);
+  await saveNow();
+  toast(`새로 만들었습니다: ${name} (${n}컷, ${w}×${h})`);
+}
+$('mnNew').addEventListener('click', openNew);
+$('btnNew').addEventListener('click', openNew);
+$('emptyNew').addEventListener('click', openNew);
+$('emptyImport').addEventListener('click', () => $('btnImport').click());
+$('newCancel').addEventListener('click', () => dlgNew.close());
+$('newGo').addEventListener('click', () => doNew(false));
+$('newSaveGo').addEventListener('click', () => doNew(true));
 $('mnFit').addEventListener('click', () => { dlgMenu.close(); editor.fit(); });
 
 /* ================= 단축키 ================= */

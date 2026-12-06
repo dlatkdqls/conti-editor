@@ -56,6 +56,8 @@ export class Editor {
   private autoFit = true;
   private viewW = 0;
   private viewH = 0;
+  private lastW = 0;
+  private lastH = 0;
   private baseBmp: ImageBitmap | null = null;
   private refBmp: ImageBitmap | null = null;
   private hist = new Map<string, History>();
@@ -132,7 +134,11 @@ export class Editor {
     if (lab) lab.textContent = cut.refName ? `3D: ${cut.refName}` : '3D 이미지';
     this.loaded = [cut, ...this.loaded.filter((c) => c !== cut)];
     while (this.loaded.length > KEEP_LOADED) await this.unload(this.loaded.pop()!);
-    if (!this.fitted) this.fit();
+    // 크기가 다른 컷으로 바뀌었거나 직접 확대하지 않았으면 화면에 맞춘다
+    const sizeChanged = this.lastW !== cut.w || this.lastH !== cut.h;
+    this.lastW = cut.w;
+    this.lastH = cut.h;
+    if (!this.fitted || this.autoFit || sizeChanged) this.fit();
     this.render();
     this.ev.history();
   }
@@ -346,16 +352,8 @@ export class Editor {
       g.fillRect(0, 0, c.w, c.h);
       g.shadowBlur = 0;
       g.imageSmoothingQuality = 'high';
-      if (this.compare === '3d') {
-        if (this.refBmp) this.drawContain(g, this.refBmp, c);
-        else {
-          g.fillStyle = '#9a9aa3';
-          g.font = `${Math.round(c.w / 40)}px sans-serif`;
-          g.textAlign = 'center';
-          g.fillText('이 컷에는 3D 이미지가 없습니다', c.w / 2, c.h / 2);
-          g.textAlign = 'start';
-        }
-      } else if (this.baseBmp && c.baseVisible) g.drawImage(this.baseBmp, 0, 0, c.w, c.h);
+      if (this.compare === '3d' && this.refBmp) this.drawContain(g, this.refBmp, c);
+      else if (this.baseBmp && c.baseVisible) g.drawImage(this.baseBmp, 0, 0, c.w, c.h);
       if (this.compare === 'overlay' && this.refBmp) {
         g.globalAlpha = this.overlayAlpha;
         this.drawContain(g, this.refBmp, c);

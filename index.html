@@ -48,6 +48,7 @@
       <button id="btnPaste" title="클립보드 이미지 붙여넣기 (Ctrl+V)">📋 붙여넣기</button>
     </div>
     <span class="grow"></span>
+    <button id="btnNew" title="빈 장면으로 새로 만들기">📄 새로 만들기</button>
     <button id="btnImport" title="이미지·폴더 불러오기">📂 불러오기</button>
     <button id="btnSave" title="프로젝트 저장 (Ctrl+S)">💾 저장</button>
     <button id="btnExport" class="accent" title="PNG·PDF 내보내기 / 공유">📤 내보내기</button>
@@ -75,7 +76,11 @@
         <div class="panelabel" id="mainLabel" hidden>콘티 (편집)</div>
         <div id="empty" class="empty">
           <h2>콘티 편집기</h2>
-          <p>📂 <b>불러오기</b>로 콘티나 3D 레이아웃 PNG를 가져오세요.</p>
+          <p>빈 장면에 바로 그리거나, 콘티·3D 그림을 불러와 고칠 수 있습니다.</p>
+          <div class="row" style="justify-content:center;pointer-events:auto">
+            <button id="emptyNew" class="primary">📄 빈 장면으로 시작</button>
+            <button id="emptyImport">📂 불러오기</button>
+          </div>
           <p class="dim">예: ABC_EP01_LAY_V02_C001.png → 컷 C001 (같은 컷은 가장 높은 버전만)</p>
         </div>
         <div id="zoomInfo" class="zoominfo"></div>
@@ -191,11 +196,30 @@
       <button id="mnSaveNew">💾 새 버전으로 저장 (Vxx+1)</button>
       <button id="mnSaveFolder">📁 저장 폴더 바꾸기 (PC)</button>
       <button id="mnClearMarks">✔ 모든 "고친 컷" 표시 지우기</button>
-      <button id="mnNew">🗑 새 프로젝트 시작 (현재 작업 지움)</button>
+      <button id="mnNew">📄 새로 만들기 (빈 장면)</button>
       <button id="mnFit">🔍 화면에 맞추기 (0)</button>
     </div>
     <p class="dim small" id="mnInfo"></p>
     <div class="row end"><button id="mnClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgNew">
+    <h3>📄 새로 만들기</h3>
+    <label class="small">이름 (파일 이름 앞부분)<br /><input id="newName" spellcheck="false" style="width:100%" /></label>
+    <p class="small" style="margin-bottom:4px">장면 크기</p>
+    <div class="col small">
+      <label><input type="radio" name="newSize" value="1920x1080" checked /> 가로 16:9 (1920×1080)</label>
+      <label><input type="radio" name="newSize" value="1600x1200" /> 가로 4:3 (1600×1200)</label>
+      <label><input type="radio" name="newSize" value="1080x1920" /> 세로 9:16 (1080×1920)</label>
+      <label><input type="radio" name="newSize" value="1500x1500" /> 정사각 (1500×1500)</label>
+    </div>
+    <label class="small"><input id="newCount" type="number" min="1" max="200" value="1" style="width:70px" /> 컷으로 시작</label>
+    <p class="dim small" id="newWarn">지금 작업은 앱에서 지워집니다. 필요하면 먼저 저장하세요.</p>
+    <div class="row end">
+      <button id="newCancel">취소</button>
+      <button id="newSaveGo">💾 저장하고 새로</button>
+      <button id="newGo" class="primary">새로 만들기</button>
+    </div>
   </dialog>
 
   <div id="toast" class="toast" hidden></div>

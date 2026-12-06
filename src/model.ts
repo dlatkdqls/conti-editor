@@ -104,6 +104,15 @@ export function newProject(): Project {
   return { name: 'CONTI_STB', version: 1, cuts: [], currentCutId: '' };
 }
 
+/** 빈 장면: 하얀 컷 n개로 시작 */
+export function newBlankProject(name: string, w: number, h: number, n = 1): Project {
+  const p = newProject();
+  p.name = name || 'CONTI_STB';
+  for (let i = 1; i <= n; i++) p.cuts.push(newCut('C' + pad(i, 3), w, h));
+  p.currentCutId = p.cuts[0]?.id || '';
+  return p;
+}
+
 /** 컷 번호를 정렬용 숫자로 */
 export function cutOrder(no: string): number {
   const m = no.match(/(\d+)/);
