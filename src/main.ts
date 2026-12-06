@@ -11,6 +11,8 @@ import { AudioSync, ImgCache, VideoPool, bufferOf, drawWave, idxAt, layoutCuts, 
 import { KeyGraph } from './keygraph';
 import { baseName, exportAiPack, exportPdf, exportPdfTable, exportPngs, exportRetakeReport, lastRetakePage, notesText } from './exporter';
 import { parseScript, voiceNo, type ScriptLine } from './script';
+import { detectBoxes, gridBoxes, defaultOn, type Box } from './sheet';
+import type { SheetPage } from './retake';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -2754,17 +2756,179 @@ $<HTMLInputElement>('filePdf').addEventListener('change', async (e) => {
   dlgImport.close();
   await importPdfPages(files);
 });
-/** 일반 PDF(다른 프로그램 콘티·스캔 등): 쪽마다 새 컷 그림으로, 지금 컷 뒤에 차례로 */
+/** 일반 PDF(다른 프로그램 콘티·스캔 등): 쪽 나누기 창에서 칸을 골라 컷마다 새 컷으로, 지금 컷 뒤에 차례로 */
 async function importPdfPages(files: File[]) {
   if (!(await startFreshIfAsked())) return;
+  let pages: SheetPage[] = [];
   await guard('PDF 여는 중…', async () => {
-    const { pdfToImages } = await import('./retake');
-    const imgs: File[] = [];
-    for (const f of files) imgs.push(...(await pdfToImages(f, MAX_CUT, (m) => busy(true, `${f.name}: ${m}`))));
-    if (!imgs.length) { toast('PDF에 쪽이 없습니다'); return; }
-    if (!project.cuts.length && files.length === 1) project.name = files[0].name.replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\s]+/g, '_') || project.name;
-    await importFiles(imgs, impTarget());
+    const { pdfLoadPages } = await import('./retake');
+    for (const f of files) pages.push(...(await pdfLoadPages(f, 3000, (m) => busy(true, `${f.name}: ${m}`))));
   });
+  if (!pages.length) { toast('PDF에 쪽이 없습니다'); return; }
+  sheet.pages = pages.map((pg) => ({ pg, boxes: [], on: [] }));
+  sheet.name = files[0].name.replace(/\.pdf$/i, '');
+  sheet.i = 0;
+  sheetRecalc();
+  dlgSheet.showModal();
+  sheetDraw();
+  pages = [];
+}
+
+/* ---- 📄 PDF 쪽 나누기 창 ---- */
+const dlgSheet = $<HTMLDialogElement>('dlgSheet');
+const shCv = $<HTMLCanvasElement>('shCanvas');
+const sheet: { pages: { pg: SheetPage; boxes: Box[]; on: boolean[] }[]; i: number; name: string } = { pages: [], i: 0, name: '' };
+function sheetRecalc() {
+  const mode = $<HTMLSelectElement>('shMode').value;
+  $('shGridOpts').hidden = mode !== 'grid';
+  for (const p of sheet.pages) {
+    const asp = p.pg.W / p.pg.H;
+    if (mode === 'page') p.boxes = [{ x: 0, y: 0, w: 1, h: 1 }];
+    else if (mode === 'grid') p.boxes = gridBoxes(Math.max(1, +$<HTMLInputElement>('shRows').value || 1), Math.max(1, +$<HTMLInputElement>('shCols').value || 1), (+$<HTMLInputElement>('shMargin').value || 0) / 100);
+    else {
+      p.boxes = detectBoxes(p.pg.small);
+      if (!p.boxes.length) p.boxes = [{ x: 0, y: 0, w: 1, h: 1 }];
+    }
+    p.on = mode === 'auto' ? defaultOn(p.boxes, asp) : p.boxes.map(() => true);
+  }
+}
+/** 이 쪽 앞까지 넣을 칸 수 (번호 매기기용) */
+const sheetBefore = (i: number) => sheet.pages.slice(0, i).reduce((t, p) => t + p.on.filter(Boolean).length, 0);
+function sheetDraw() {
+  const p = sheet.pages[sheet.i];
+  if (!p) return;
+  const total = sheetBefore(sheet.pages.length);
+  $('shPage').textContent = `${sheet.i + 1} / ${sheet.pages.length}쪽`;
+  $('shTotal').textContent = `넣을 컷 ${total}개`;
+  ($('shOk') as HTMLButtonElement).disabled = !total;
+  ($('shPrev') as HTMLButtonElement).disabled = sheet.i === 0;
+  ($('shNext') as HTMLButtonElement).disabled = sheet.i >= sheet.pages.length - 1;
+  const src = p.pg.small;
+  const maxW = Math.min(window.innerWidth * 0.86, 1000), maxH = window.innerHeight * 0.58;
+  const k = Math.min(maxW / src.width, maxH / src.height);
+  const dpr = window.devicePixelRatio || 1;
+  shCv.style.width = Math.round(src.width * k) + 'px';
+  shCv.style.height = Math.round(src.height * k) + 'px';
+  shCv.width = Math.round(src.width * k * dpr);
+  shCv.height = Math.round(src.height * k * dpr);
+  const g = shCv.getContext('2d')!;
+  g.drawImage(src, 0, 0, shCv.width, shCv.height);
+  let n = sheetBefore(sheet.i);
+  const W = shCv.width, H = shCv.height;
+  p.boxes.forEach((b, j) => {
+    const on = p.on[j];
+    g.save();
+    g.lineWidth = (on ? 3 : 2) * dpr;
+    g.setLineDash(on ? [] : [6 * dpr, 4 * dpr]);
+    g.strokeStyle = on ? '#ff8f00' : '#9e9e9e';
+    g.fillStyle = on ? 'rgba(255,143,0,0.10)' : 'rgba(0,0,0,0.25)';
+    g.fillRect(b.x * W, b.y * H, b.w * W, b.h * H);
+    g.strokeRect(b.x * W, b.y * H, b.w * W, b.h * H);
+    if (on) {
+      n++;
+      const t = String(n), fs = 15 * dpr;
+      g.font = `bold ${fs}px sans-serif`;
+      const tw = g.measureText(t).width + 10 * dpr;
+      g.fillStyle = '#ff8f00';
+      g.fillRect(b.x * W, b.y * H, tw, fs + 8 * dpr);
+      g.fillStyle = '#fff';
+      g.fillText(t, b.x * W + 5 * dpr, b.y * H + fs + 2 * dpr);
+    }
+    g.restore();
+  });
+}
+shCv.addEventListener('click', (e) => {
+  const p = sheet.pages[sheet.i];
+  if (!p) return;
+  const r = shCv.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  // 겹치면 작은 칸을 먼저
+  let best = -1, ba = Infinity;
+  p.boxes.forEach((b, j) => { if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h && b.w * b.h < ba) { ba = b.w * b.h; best = j; } });
+  if (best < 0) return;
+  p.on[best] = !p.on[best];
+  sheetDraw();
+});
+$('shPrev').addEventListener('click', () => { if (sheet.i > 0) { sheet.i--; sheetDraw(); } });
+$('shNext').addEventListener('click', () => { if (sheet.i < sheet.pages.length - 1) { sheet.i++; sheetDraw(); } });
+for (const id of ['shMode', 'shRows', 'shCols', 'shMargin']) $(id).addEventListener('input', () => { sheetRecalc(); sheetDraw(); });
+$('shAll').addEventListener('click', () => { const p = sheet.pages[sheet.i]; if (!p) return; const all = p.on.every(Boolean); p.on = p.on.map(() => !all); sheetDraw(); });
+$('shCancel').addEventListener('click', () => { dlgSheet.close(); sheet.pages = []; });
+$('shOk').addEventListener('click', async () => {
+  const memo = $<HTMLInputElement>('shMemo').checked;
+  dlgSheet.close();
+  const pages = sheet.pages;
+  sheet.pages = [];
+  await guard('컷 만드는 중…', async () => {
+    const b = psnap(true);
+    if (!project.cuts.length && sheet.name) project.name = sheet.name.replace(/[\\/:*?"<>|\s]+/g, '_') || project.name;
+    let at = project.cuts.findIndex((x) => x.id === project.currentCutId) + 1 || project.cuts.length;
+    const made: Cut[] = [];
+    let n = 0;
+    const all = pages.reduce((t, p) => t + p.on.filter(Boolean).length, 0);
+    for (const p of pages) {
+      const sel = p.boxes.filter((_, j) => p.on[j]);
+      if (!sel.length) continue;
+      const bmp = await createImageBitmap(p.pg.blob);
+      for (const bx of sel) {
+        busy(true, `컷 만드는 중… ${++n}/${all}`);
+        // 테두리 선이 들어가지 않게 조금 안쪽으로
+        const full = bx.w >= 0.999 && bx.h >= 0.999;
+        const ins = full ? 0 : Math.max(2, Math.round(Math.min(bx.w * p.pg.W, bx.h * p.pg.H) * 0.012));
+        const sx = Math.round(bx.x * p.pg.W) + ins, sy = Math.round(bx.y * p.pg.H) + ins;
+        const sw = Math.max(1, Math.round(bx.w * p.pg.W) - ins * 2), sh = Math.max(1, Math.round(bx.h * p.pg.H) - ins * 2);
+        const k = Math.min(1, MAX_CUT / Math.max(sw, sh));
+        const cv = document.createElement('canvas');
+        cv.width = Math.round(sw * k);
+        cv.height = Math.round(sh * k);
+        const g = cv.getContext('2d')!;
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, cv.width, cv.height);
+        g.drawImage(bmp, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+        const c = newCut(nextCutNo(project), cv.width, cv.height);
+        c.base = await st.canvasToBlob(cv, 'image/jpeg', 0.92);
+        c.baseName = `${sheet.name || 'PDF'} ${pages.indexOf(p) + 1}쪽 ${sel.indexOf(bx) + 1}번 칸`;
+        if (memo) {
+          const t = textFor(p, bx, sel);
+          if (t) c.memo = `[PDF] ${t}`;
+        }
+        project.cuts.splice(at++, 0, c);
+        made.push(c);
+      }
+      bmp.close();
+    }
+    if (!made.length) return;
+    for (let i = 0; i < made.length; i++) { busy(true, `미리보기 만드는 중… ${i + 1}/${made.length}`); await makeThumb(made[i]); }
+    afterOrder();
+    precord(b, 'PDF 쪽 나누기');
+    renderProjectHead();
+    renderCuts();
+    project.currentCutId = '';
+    editor.cut = null;
+    await selectCut(made[0].id);
+    await saveNow();
+    toast(`📄 PDF ${pages.length}쪽에서 컷 ${made.length}개를 만들었습니다 (지금 컷 뒤)` + (memo && made.some((c) => c.memo) ? ' · PDF 글자는 메모로' : ''), 5000);
+  });
+});
+/** 칸 bx에 가장 가까운 PDF 글자들 (칸 안 또는 아래·옆) */
+function textFor(p: { pg: SheetPage }, bx: Box, sel: Box[]): string {
+  const dist = (t: { x: number; y: number; w: number; h: number }, b: Box) => {
+    const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
+    const dx = Math.max(b.x - cx, 0, cx - (b.x + b.w)), dy = Math.max(b.y - cy, 0, cy - (b.y + b.h));
+    return Math.hypot(dx, dy * 1.5);
+  };
+  const mine = p.pg.texts.filter((t) => {
+    const d = dist(t, bx);
+    return d < 0.2 && sel.every((o) => o === bx || dist(t, o) >= d);
+  });
+  mine.sort((a, b) => (Math.abs(a.y - b.y) < Math.min(a.h, b.h) * 0.5 ? a.x - b.x : a.y - b.y));
+  let out = '', lastY = -1;
+  for (const t of mine) {
+    if (lastY >= 0) out += Math.abs(t.y - lastY) > t.h * 0.5 ? '\n' : ' ';
+    out += t.s;
+    lastY = t.y;
+  }
+  return out.trim();
 }
 $<HTMLInputElement>('fileRetake').addEventListener('change', async (e) => {
   const inp = e.target as HTMLInputElement;

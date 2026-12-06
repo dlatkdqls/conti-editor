@@ -232,3 +232,44 @@ export async function pdfToImages(file: File, maxSide: number, progress: (s: str
   await doc.destroy();
   return out;
 }
+
+/** 쪽 나누기용: 쪽마다 큰 그림(JPEG) + 칸 찾기용 작은 그림 + 글자 위치 */
+export interface SheetPage { blob: Blob; W: number; H: number; small: HTMLCanvasElement; texts: { x: number; y: number; w: number; h: number; s: string }[] }
+export async function pdfLoadPages(file: File, maxSide: number, progress: (s: string) => void): Promise<SheetPage[]> {
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+  const out: SheetPage[] = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    progress(`PDF 쪽 그리는 중… ${i}/${doc.numPages}쪽`);
+    const page = await doc.getPage(i);
+    const v1 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: maxSide / Math.max(v1.width, v1.height) });
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(vp.width);
+    cv.height = Math.round(vp.height);
+    const g = cv.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    const k = 1000 / Math.max(cv.width, cv.height);
+    const small = document.createElement('canvas');
+    small.width = Math.round(cv.width * k);
+    small.height = Math.round(cv.height * k);
+    small.getContext('2d')!.drawImage(cv, 0, 0, small.width, small.height);
+    const texts: SheetPage['texts'] = [];
+    try {
+      const tc = await page.getTextContent();
+      for (const it of tc.items as { str?: string; transform?: number[]; width?: number; height?: number }[]) {
+        const s = (it.str || '').trim();
+        if (!s || !it.transform) continue;
+        const [px, py] = v1.convertToViewportPoint(it.transform[4], it.transform[5]);
+        const h = it.height || Math.abs(it.transform[3]) || 10;
+        texts.push({ x: px / v1.width, y: (py - h) / v1.height, w: (it.width || 0) / v1.width, h: h / v1.height, s });
+      }
+    } catch { /* 글자 없음 */ }
+    out.push({ blob: await canvasToBlob(cv, 'image/jpeg', 0.92), W: cv.width, H: cv.height, small, texts });
+    cv.width = cv.height = 1;
+    page.cleanup();
+  }
+  await doc.destroy();
+  return out;
+}

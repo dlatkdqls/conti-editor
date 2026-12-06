@@ -363,7 +363,7 @@
       <button id="impFolder">📁 폴더 고르기</button>
       <button id="impFiles">🖼 파일 고르기 (그림·음성·영상)</button>
       <button id="impProject">📦 프로젝트 파일(.ddsb) 열기</button>
-      <button id="impPdf" title="다른 프로그램에서 만든 콘티·스캔 PDF를 쪽마다 한 컷으로">📄 PDF를 컷 그림으로 (쪽마다 한 컷)</button>
+      <button id="impPdf" title="다른 프로그램에서 만든 콘티·스캔 PDF: 칸을 찾아 컷마다 (쪽 전체·격자도 가능)">📄 PDF를 컷 그림으로 (칸 나누기)</button>
       <button id="impRetake" class="accent">📄 리테이크 PDF (수정 표시 받기)</button>
     </div>
     <p class="dim small">리테이크 PDF: 이 앱에서 내보낸 PDF에 펜·도형·댓글로 표시해 돌려받은 파일을 넣으세요. 컷마다 달라진 곳만 뽑아 📄 레이어로 얹고, 표시가 있는 컷은 '수정 필요'가 됩니다. 댓글 글은 메모로 옮깁니다. 📄 레이어는 편집 화면에서만 보이고 내보내기에는 빠져요.</p>
@@ -529,6 +529,24 @@
       <label><input id="voReplace" type="checkbox" /> 이미 사운드가 있는 컷도 바꾸기</label>
     </div>
     <div class="row end"><button id="voPick" class="accent">🎙 음성 파일 고르기</button><button id="voClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgSheet" class="wide">
+    <h3>📄 PDF 쪽 나누기</h3>
+    <div class="row wrap small shbar">
+      <button id="shPrev" class="mini">◀</button><span id="shPage"></span><button id="shNext" class="mini">▶</button>
+      <select id="shMode" title="칸 나누는 방법 (모든 쪽에 같이 적용)">
+        <option value="auto">🔍 칸 자동 찾기</option>
+        <option value="grid">▦ 격자로 나누기</option>
+        <option value="page">▭ 쪽 전체 = 한 컷</option>
+      </select>
+      <span id="shGridOpts" class="row" hidden>줄 <input id="shRows" type="number" min="1" max="10" value="3" /> × 칸 <input id="shCols" type="number" min="1" max="10" value="2" /> 여백 <input id="shMargin" type="range" min="0" max="15" value="4" /></span>
+      <button id="shAll" class="mini" title="이 쪽 칸 모두 넣기/모두 빼기">이 쪽 모두 ☑/☐</button>
+      <label><input id="shMemo" type="checkbox" checked /> PDF 글자를 메모로</label>
+    </div>
+    <div class="shwrap"><canvas id="shCanvas"></canvas></div>
+    <p class="dim small">주황 칸이 컷이 됩니다(번호 순서). 칸을 누르면 넣기/빼기. 설정은 모든 쪽에 같이 적용되고, 쪽마다 칸을 눌러 고칠 수 있어요. 대사·지시 같은 글 칸은 처음부터 빠져 있습니다.</p>
+    <div class="row end"><span id="shTotal" class="grow small"></span><button id="shOk" class="accent">넣기</button><button id="shCancel">취소</button></div>
   </dialog>
 
   <dialog id="dlgTake">
