@@ -325,7 +325,9 @@
       <button id="impFolder">📁 폴더 고르기</button>
       <button id="impFiles">🖼 이미지 파일 고르기</button>
       <button id="impProject">📦 프로젝트 파일(.ddsb) 열기</button>
+      <button id="impRetake" class="accent">📄 리테이크 PDF (수정 표시 받기)</button>
     </div>
+    <p class="dim small">리테이크 PDF: 이 앱에서 내보낸 PDF에 펜·도형·댓글로 표시해 돌려받은 파일을 넣으세요. 컷마다 달라진 곳만 뽑아 📄 레이어로 얹고, 표시가 있는 컷은 '수정 필요'가 됩니다. 댓글 글은 메모로 옮깁니다. 📄 레이어는 편집 화면에서만 보이고 내보내기에는 빠져요.</p>
     <div class="row end"><button id="impClose">닫기</button></div>
   </dialog>
 
@@ -534,7 +536,8 @@
   <div id="toast" class="toast" hidden></div>
   <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busyText">처리 중…</span></div>
 
-  <input id="fileImages" type="file" accept="image/*" multiple hidden />
+  <input id="fileImages" type="file" accept="image/*,.pdf,application/pdf" multiple hidden />
+  <input id="fileRetake" type="file" accept=".pdf,application/pdf" multiple hidden />
   <input id="fileInsert" type="file" accept="image/*" multiple hidden />
   <input id="fileSound" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac" hidden />
   <input id="fileProject" type="file" accept=".ddsb,.zip,application/zip,application/octet-stream" hidden />

@@ -37,6 +37,8 @@ export interface ImageLayer extends LayerBase {
   w: number;
   h: number;
   rot: number; // 라디안, 가운데 기준
+  /** 리테이크 표시: 편집 화면에서만 보이고 내보내기·영상·재생에는 빠진다 */
+  note?: boolean;
   keys?: ObjKey[]; // 움직임 키 (컷 안 시간, 초)
   kease?: 'ease' | 'linear';
 }

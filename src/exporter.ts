@@ -2,7 +2,7 @@
 import { camMoveShort, STATUS_LABEL, transText, verTag, type Cut, type Project } from './model';
 import { compositeAnnotated, compositeCut, drawCamOverlay, FONT, wrapLines, type Bg } from './render';
 import { canvasToBlob } from './storage';
-import { buildPdf, type PdfPage } from './pdf';
+import { buildPdf, type PdfCutRect, type PdfPage } from './pdf';
 
 export const baseName = (p: Project) => `${p.name}_${verTag(p.version)}`;
 
@@ -49,6 +49,7 @@ export async function exportPdf(p: Project, cuts: Cut[], perPage: 1 | 6, notes: 
     g.fillText(pn, pc.width - m - g.measureText(pn).width, m + 6);
 
     const slice = cuts.slice(pi * perPage, pi * perPage + perPage);
+    const rects: PdfCutRect[] = [];
     const cols = perPage === 6 ? 3 : 1, rows = perPage === 6 ? 2 : 1;
     const top = m + 60;
     const gap = 30;
@@ -64,6 +65,7 @@ export async function exportPdf(p: Project, cuts: Cut[], perPage: 1 | 6, notes: 
       const iw = img.width * s, ih = img.height * s;
       const ix = cx + (cellW - iw) / 2;
       g.drawImage(img, ix, cy, iw, ih);
+      rects.push({ id: c.id, no: c.no, tag: c.tag || c.no, x: ix / pc.width, y: cy / pc.height, w: iw / pc.width, h: ih / pc.height });
       g.save(); g.translate(ix, cy); drawCamOverlay(g, c, iw / c.w); g.restore();
       g.strokeStyle = '#bbb';
       g.lineWidth = 1;
@@ -90,10 +92,10 @@ export async function exportPdf(p: Project, cuts: Cut[], perPage: 1 | 6, notes: 
         g.fillText(t, ix, y + i * fs * 1.3);
       });
     }
-    pages.push({ jpeg: await jpegBytes(pc), pxW: pc.width, pxH: pc.height, ptW: A4.ptW, ptH: A4.ptH });
+    pages.push({ jpeg: await jpegBytes(pc), pxW: pc.width, pxH: pc.height, ptW: A4.ptW, ptH: A4.ptH, cuts: rects });
   }
   const name = `${baseName(p)}${perPage === 6 ? '_시트' : ''}.pdf`;
-  return new File([buildPdf(pages)], name, { type: 'application/pdf' });
+  return new File([buildPdf(pages, perPage === 6 ? 'sheet6' : 'sheet1', bg)], name, { type: 'application/pdf' });
 }
 
 // A4 세로
@@ -137,6 +139,7 @@ export async function exportPdfTable(p: Project, cuts: Cut[], progress: (i: numb
     g.font = `bold 18px ${FONT}`;
     cols.forEach((c, i) => g.fillText(c.t, xs[i] + 8, top + 11));
     const slice = cuts.slice(pi * ROWS, pi * ROWS + ROWS);
+    const rects: PdfCutRect[] = [];
     for (let r = 0; r < slice.length; r++) {
       const c = slice[r];
       const y = top + colH + r * rowH;
@@ -152,6 +155,7 @@ export async function exportPdfTable(p: Project, cuts: Cut[], progress: (i: numb
       const iw = img.width * s, ih = img.height * s;
       const ix = xs[1] + 8 + (cw - iw) / 2, iy = y + 8 + (ch - ih) / 2;
       g.drawImage(img, ix, iy, iw, ih);
+      rects.push({ id: c.id, no: c.no, tag: c.tag || c.no, x: ix / pc.width, y: iy / pc.height, w: iw / pc.width, h: ih / pc.height });
       g.save(); g.translate(ix, iy); drawCamOverlay(g, c, iw / c.w); g.restore();
       g.strokeStyle = '#bbb'; g.lineWidth = 1; g.strokeRect(ix, iy, iw, ih);
       // 대사·메모
@@ -179,9 +183,9 @@ export async function exportPdfTable(p: Project, cuts: Cut[], progress: (i: numb
     g.strokeRect(m, top, tableW, bottom - top);
     for (let i = 1; i < xs.length; i++) { g.beginPath(); g.moveTo(xs[i], top); g.lineTo(xs[i], bottom); g.stroke(); }
     for (let r = 0; r <= ROWS; r++) { const y = top + colH + r * rowH; g.beginPath(); g.moveTo(m, y); g.lineTo(m + tableW, y); g.stroke(); }
-    pages.push({ jpeg: await jpegBytes(pc), pxW: pc.width, pxH: pc.height, ptW: A4P.ptW, ptH: A4P.ptH });
+    pages.push({ jpeg: await jpegBytes(pc), pxW: pc.width, pxH: pc.height, ptW: A4P.ptW, ptH: A4P.ptH, cuts: rects });
   }
-  return new File([buildPdf(pages)], `${baseName(p)}_표콘티.pdf`, { type: 'application/pdf' });
+  return new File([buildPdf(pages, 'table', bg)], `${baseName(p)}_표콘티.pdf`, { type: 'application/pdf' });
 }
 
 export function notesText(p: Project, cuts: Cut[]): string {

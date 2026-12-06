@@ -7,9 +7,32 @@ export interface PdfPage {
   pxH: number;
   ptW: number; // 쪽 크기(pt)
   ptH: number;
+  /** 이 쪽에 들어간 컷 그림 자리 (쪽 크기에 대한 비율, 왼쪽 위 기준). 리테이크 PDF를 다시 불러올 때 쓴다 */
+  cuts?: PdfCutRect[];
 }
 
-export function buildPdf(pages: PdfPage[]): Blob {
+export interface PdfCutRect { id: string; no: string; tag: string; x: number; y: number; w: number; h: number }
+/** PDF 안에 숨겨 두는 컷 자리 정보 */
+export interface ContiMap { v: 1; kind: string; bg: string; pages: PdfCutRect[][] }
+export const MAP_TAG = 'CONTIMAP1:';
+
+function b64(str: string): string {
+  const u = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+export function readMap(keywords: string | undefined | null): ContiMap | null {
+  const i = keywords ? keywords.indexOf(MAP_TAG) : -1;
+  if (i < 0) return null;
+  try {
+    const raw = atob(keywords!.slice(i + MAP_TAG.length).trim().split(/\s/)[0]);
+    const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(raw, (ch) => ch.charCodeAt(0))));
+    return j && j.v === 1 && Array.isArray(j.pages) ? j : null;
+  } catch { return null; }
+}
+
+export function buildPdf(pages: PdfPage[], kind = '', bg = 'base'): Blob {
   const enc = new TextEncoder();
   const parts: Uint8Array[] = [];
   const offsets: number[] = [];
@@ -40,11 +63,19 @@ export function buildPdf(pages: PdfPage[]): Blob {
     push(p.jpeg);
     push('\nendstream\nendobj\n');
   });
-  const total = 3 + n * 3;
+  // 정보: 컷 자리를 Keywords에 숨겨 둔다 (base64라 PDF 글자로 안전)
+  const info = 3 + n * 3;
+  const map: ContiMap = { v: 1, kind, bg, pages: pages.map((p) => p.cuts || []) };
+  obj(info);
+  push(`${info} 0 obj
+<< /Producer (Conti Editor) /Keywords (${MAP_TAG}${b64(JSON.stringify(map))}) >>
+endobj
+`);
+  const total = info + 1;
   const xref = pos;
   let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
   for (let i = 1; i < total; i++) x += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
   push(x);
-  push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  push(`trailer\n<< /Size ${total} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(parts as BlobPart[], { type: 'application/pdf' });
 }

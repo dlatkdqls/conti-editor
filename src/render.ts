@@ -83,7 +83,7 @@ export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut, bg: Bg = 
     ctx.drawImage(b, (cut.w - w) / 2, (cut.h - h) / 2, w, h);
   } else if (cut.base && cut.baseVisible) ctx.drawImage(await bitmap(cut.base), 0, 0, cut.w, cut.h);
   for (const l of cut.layers) {
-    if (!l.visible) continue;
+    if (!l.visible || (l.kind === 'image' && l.note)) continue;
     ctx.save();
     ctx.globalAlpha = l.opacity;
     if (l.kind === 'draw') {

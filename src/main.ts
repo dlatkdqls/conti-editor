@@ -2600,9 +2600,49 @@ $<HTMLInputElement>('fileImages').addEventListener('change', async (e) => {
   inp.value = '';
   if (!files.length) return;
   dlgImport.close();
+  const pdfs = files.filter(isPdf), imgs = files.filter((f) => !isPdf(f));
+  if (pdfs.length) await importRetake(pdfs);
+  if (!imgs.length) return;
   if (!(await startFreshIfAsked())) return;
-  await guard('이미지 불러오는 중…', () => importFiles(files, impTarget()));
+  await guard('이미지 불러오는 중…', () => importFiles(imgs, impTarget()));
 });
+$('impRetake').addEventListener('click', () => $('fileRetake').click());
+$<HTMLInputElement>('fileRetake').addEventListener('change', async (e) => {
+  const inp = e.target as HTMLInputElement;
+  const files = [...(inp.files || [])].filter(isPdf);
+  inp.value = '';
+  if (!files.length) return;
+  dlgImport.close();
+  await importRetake(files);
+});
+const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+
+/** 리테이크 PDF: 컷마다 수정 표시만 레이어로 얹고, 표시가 있으면 상태를 '수정 필요'로 */
+async function importRetake(files: File[]) {
+  if (!project.cuts.length) { toast('먼저 콘티 작업을 열어 주세요. 리테이크 PDF는 지금 작업의 컷 위에 얹습니다.', 4000); return; }
+  await guard('리테이크 PDF 읽는 중…', async () => {
+    const { importRetakePdf } = await import('./retake');
+    const start = Math.max(0, project.cuts.findIndex((x) => x.id === project.currentCutId));
+    const touched: Cut[] = [];
+    let marked = 0, notes = 0, noMap = false;
+    const missing: string[] = [];
+    for (const f of files) {
+      const r = await importRetakePdf(f, project, start, (s) => busy(true, s));
+      for (const c of r.touched) if (!touched.includes(c)) touched.push(c);
+      marked += r.marked; notes += r.notes; noMap ||= r.noMap; missing.push(...r.missing);
+    }
+    if (!touched.length) { toast('PDF에서 맞는 컷을 찾지 못했습니다' + (missing.length ? ` (${missing.slice(0, 5).join(', ')})` : '')); return; }
+    renderCuts();
+    project.currentCutId = '';
+    editor.cut = null;
+    const first = touched.find((c) => c.status === 'fix') || touched[0];
+    await selectCut(first.id);
+    await saveNow();
+    toast(noMap
+      ? `컷 번호 정보가 없는 PDF라 지금 컷부터 ${touched.length}컷에 쪽마다 차례로 얹었어요 (📄 레이어).`
+      : `리테이크: ${touched.length}컷에 얹음 · 표시 있는 컷 ${marked}개를 '수정 필요'로` + (notes ? ` · 댓글 ${notes}개를 메모로` : '') + (missing.length ? ` · 없는 컷 ${missing.length}개` : '') + '. 📄 레이어는 편집 화면에서만 보여요.', 6000);
+  });
+}
 $('impProject').addEventListener('click', () => $('fileProject').click());
 $<HTMLInputElement>('fileProject').addEventListener('change', async (e) => {
   const inp = e.target as HTMLInputElement;

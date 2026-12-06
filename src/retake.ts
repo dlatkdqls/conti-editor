@@ -1,0 +1,182 @@
+// 리테이크 PDF 불러오기: 내보낸 콘티 PDF에 감독·클라이언트가 표시해서 돌려주면,
+// 컷마다 그 자리를 잘라 "수정 표시만" 레이어로 얹고 상태를 '수정 필요'로 바꾼다.
+// (이 레이어는 편집 화면에서만 보이고 내보내기·영상에는 빠진다)
+import * as pdfjs from 'pdfjs-dist';
+import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { newImageLayer, type Cut, type ImageLayer, type Project } from './model';
+import { compositeCut, drawCamOverlay, type Bg } from './render';
+import { canvasToBlob } from './storage';
+import { readMap, type PdfCutRect } from './pdf';
+
+pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
+
+export interface RetakeResult {
+  pages: number;
+  matched: number; // 컷을 찾아 얹은 수
+  marked: number; // 표시가 있어 '수정 필요'로 바꾼 수
+  notes: number; // 메모로 옮긴 PDF 댓글 수
+  noMap: boolean; // 컷 자리 정보가 없어 차례대로 붙였는지
+  missing: string[]; // PDF에는 있는데 작업에 없는 컷
+  touched: Cut[];
+}
+
+// 내보낼 때와 같은 배율 (150dpi)
+const DPI_SCALE = 150 / 72;
+// 내보낼 때 컷 그림을 만든 크기
+const SRC_W: Record<string, number> = { sheet6: 1400, sheet1: 1400, table: 1100 };
+
+export async function importRetakePdf(file: File, p: Project, startIdx: number, progress: (s: string) => void): Promise<RetakeResult> {
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+  const meta = await doc.getMetadata().catch(() => null);
+  const map = readMap((meta?.info as { Keywords?: string } | undefined)?.Keywords);
+  const res: RetakeResult = { pages: doc.numPages, matched: 0, marked: 0, notes: 0, noMap: !map, missing: [], touched: [] };
+  const label = file.name.replace(/\.pdf$/i, '');
+  const done = new Set<Cut>();
+
+  for (let pi = 0; pi < doc.numPages; pi++) {
+    progress(`PDF 읽는 중… ${pi + 1}/${doc.numPages}쪽`);
+    const page = await doc.getPage(pi + 1);
+    const vp = page.getViewport({ scale: DPI_SCALE });
+    const W = Math.round(vp.width), H = Math.round(vp.height);
+    const pc = document.createElement('canvas');
+    pc.width = W;
+    pc.height = H;
+    const pg = pc.getContext('2d', { willReadFrequently: true })!;
+    pg.fillStyle = '#fff';
+    pg.fillRect(0, 0, W, H);
+    // 주석(펜·도형·댓글 아이콘)도 함께 그린다
+    await page.render({ canvasContext: pg, viewport: vp }).promise;
+
+    // PDF 댓글(스티커 메모·글상자 등) 글을 모은다
+    const comments: { x: number; y: number; text: string }[] = [];
+    for (const a of (await page.getAnnotations()) as { subtype: string; rect: number[]; contentsObj?: { str?: string }; contents?: string; richText?: { str?: string } }[]) {
+      if (a.subtype === 'Link' || a.subtype === 'Popup') continue;
+      const text = (a.contentsObj?.str || a.contents || a.richText?.str || '').trim();
+      if (!text) continue;
+      const [x1, y1, x2, y2] = vp.convertToViewportRectangle(a.rect);
+      comments.push({ x: (x1 + x2) / 2 / W, y: (y1 + y2) / 2 / H, text });
+    }
+
+    if (!map) {
+      // 자리 정보가 없으면(다른 프로그램에서 만든 PDF, 스캔 등) 쪽 전체를 지금 컷부터 차례로 붙인다
+      const c = p.cuts[startIdx + pi];
+      if (!c) { res.missing.push(`${pi + 1}쪽`); continue; }
+      const blob = await canvasToBlob(pc, 'image/jpeg', 0.9);
+      const s = Math.min(c.w / W, c.h / H);
+      addNote(c, blob, (c.w - W * s) / 2, (c.h - H * s) / 2, W * s, H * s, `📄 리테이크 ${pi + 1}쪽 (${label})`, 0.6, true);
+      for (const m of comments) if (addMemo(c, m.text)) res.notes++;
+      res.matched++;
+      res.touched.push(c);
+      continue;
+    }
+
+    const rects = map.pages[pi] || [];
+    // 내보낼 때와 똑같이 원래 그림을 그려 두고, 다른 곳만 표시로 본다
+    const rc = document.createElement('canvas');
+    rc.width = W;
+    rc.height = H;
+    const rg = rc.getContext('2d', { willReadFrequently: true })!;
+    rg.fillStyle = '#fff';
+    rg.fillRect(0, 0, W, H);
+    const found: { r: PdfCutRect; c: Cut | null }[] = rects.map((r) => ({ r, c: findCut(p, r) }));
+    for (const { r, c } of found) {
+      if (!c) continue;
+      const img = await compositeCut(c, SRC_W[map.kind] || 1400, map.bg as Bg);
+      const ix = r.x * W, iy = r.y * H, iw = r.w * W, ih = r.h * H;
+      rg.drawImage(img, ix, iy, iw, ih);
+      rg.save(); rg.translate(ix, iy); drawCamOverlay(rg, c, iw / c.w); rg.restore();
+      rg.strokeStyle = '#bbb'; rg.lineWidth = 1; rg.strokeRect(ix, iy, iw, ih);
+    }
+
+    for (const { r, c } of found) {
+      if (!c) { res.missing.push(r.tag || r.no); continue; }
+      const x0 = Math.round(r.x * W), y0 = Math.round(r.y * H);
+      const cw = Math.max(1, Math.round(r.w * W)), ch = Math.max(1, Math.round(r.h * H));
+      const a = pg.getImageData(x0, y0, cw, ch);
+      const b = rg.getImageData(x0, y0, cw, ch);
+      const { canvas: marks, ratio } = diffMarks(a, b);
+      // 칸 전체(원본 그대로)도 숨겨서 넣어 둔다
+      const crop = document.createElement('canvas');
+      crop.width = cw; crop.height = ch;
+      crop.getContext('2d')!.putImageData(a, 0, 0);
+      hideOldNotes(c);
+      addNote(c, await canvasToBlob(crop, 'image/jpeg', 0.9), 0, 0, c.w, c.h, `📄 리테이크 칸 전체 (${label})`, 1, false);
+      let hasMarks = ratio > 0.0004;
+      if (ratio > 0.35) {
+        // 거의 다 달라졌다 = 자리가 어긋났거나 그림을 많이 고친 뒤. 칸 전체를 반투명으로 보여 준다
+        const L = c.layers[c.layers.length - 1] as ImageLayer;
+        L.visible = true;
+        L.opacity = 0.5;
+        hasMarks = true;
+      } else if (hasMarks) {
+        addNote(c, await canvasToBlob(marks), 0, 0, c.w, c.h, `📄 리테이크 표시 (${label})`, 1, true);
+      }
+      // 이 칸 안(가장 가까운 칸)의 댓글을 메모로
+      for (const m of comments) {
+        const near = found.filter((f) => f.c).reduce((best, f) => (dist(m, f.r) < dist(m, best.r) ? f : best), found.find((f) => f.c)!);
+        if (near.r === r && addMemo(c, m.text)) { res.notes++; hasMarks = true; }
+      }
+      if (hasMarks) { c.status = 'fix'; res.marked++; }
+      if (!done.has(c)) { done.add(c); res.touched.push(c); res.matched++; }
+    }
+  }
+  await doc.destroy();
+  return res;
+}
+
+function findCut(p: Project, r: PdfCutRect): Cut | null {
+  return p.cuts.find((c) => c.id === r.id) || p.cuts.find((c) => (c.tag || c.no) === r.tag) || p.cuts.find((c) => c.no === r.no) || null;
+}
+
+function dist(m: { x: number; y: number }, r: PdfCutRect): number {
+  const dx = Math.max(r.x - m.x, 0, m.x - (r.x + r.w));
+  const dy = Math.max(r.y - m.y, 0, m.y - (r.y + r.h));
+  return Math.hypot(dx, dy * 0.7);
+}
+
+function hideOldNotes(c: Cut) {
+  for (const l of c.layers) if (l.kind === 'image' && l.note) l.visible = false;
+}
+
+function addNote(c: Cut, blob: Blob, x: number, y: number, w: number, h: number, name: string, opacity: number, visible: boolean) {
+  const l = newImageLayer(blob, x, y, w, h, name);
+  l.note = true;
+  l.opacity = opacity;
+  l.visible = visible;
+  c.layers.push(l);
+}
+
+function addMemo(c: Cut, text: string): boolean {
+  const line = `[리테이크] ${text}`;
+  if (c.memo.includes(line)) return false;
+  c.memo = c.memo.trim() ? `${c.memo.trim()}\n${line}` : line;
+  return true;
+}
+
+/** 원래 그림(b)과 받은 그림(a)이 다른 곳만 남긴 투명 PNG용 캔버스. JPEG 얼룩은 이웃 수로 거른다 */
+function diffMarks(a: ImageData, b: ImageData): { canvas: HTMLCanvasElement; ratio: number } {
+  const { width: w, height: h } = a;
+  const on = new Uint8Array(w * h);
+  const A = a.data, B = b.data;
+  const edge = 3; // 테두리 선은 보지 않는다
+  for (let y = edge; y < h - edge; y++) for (let x = edge; x < w - edge; x++) {
+    const i = (y * w + x) * 4;
+    const d = Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2]));
+    if (d > 64) on[y * w + x] = 1;
+  }
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const out = new ImageData(w, h);
+  let n = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const k = y * w + x;
+    if (!on[k]) continue;
+    const nb = on[k - 1] + on[k + 1] + on[k - w] + on[k + w] + on[k - w - 1] + on[k - w + 1] + on[k + w - 1] + on[k + w + 1];
+    if (nb < 2) continue;
+    const i = k * 4;
+    out.data[i] = A[i]; out.data[i + 1] = A[i + 1]; out.data[i + 2] = A[i + 2]; out.data[i + 3] = 255;
+    n++;
+  }
+  cv.getContext('2d')!.putImageData(out, 0, 0);
+  return { canvas: cv, ratio: n / (w * h) };
+}
