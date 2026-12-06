@@ -2009,7 +2009,9 @@ function setTlZoom(px: number, ax?: number) {
   if (Math.abs(px - tlPx) < 1e-3) return;
   const r = sc.getBoundingClientRect();
   const innerL = $('tlInner').getBoundingClientRect().left;
-  const vx = ax !== undefined ? ax - r.left : Math.max(0, Math.min(sc.clientWidth, tlp.t * tlPx + innerL - r.left));
+  // 기준: 마우스 자리, 없으면 재생 막대(화면 안에 있을 때) 아니면 화면 가운데
+  const hx = tlp.t * tlPx + innerL - r.left;
+  const vx = ax !== undefined ? ax - r.left : hx >= 0 && hx <= sc.clientWidth ? hx : sc.clientWidth / 2;
   const t = (r.left + vx - innerL) / tlPx;
   tlPx = px;
   tlZoom.value = String(Math.round(px));
@@ -2024,11 +2026,16 @@ $('tlZoomOut').addEventListener('click', () => setTlZoom(tlPx / 1.4));
 $('tlZoomIn').addEventListener('click', () => setTlZoom(tlPx * 1.4));
 $('tlZoomFit').addEventListener('click', () => { const sc = $('tlScroll'); setTlZoom((sc.clientWidth - 40) / Math.max(1, tlEnd())); sc.scrollLeft = 0; });
 // Ctrl(또는 Alt)+휠 = 확대·축소 (마우스 자리 기준)
+let wheelAcc = 1, wheelX = 0, wheelRaf = 0;
 $('tlScroll').addEventListener('wheel', (e) => {
   // 눈금 위에서는 휠만으로, 다른 곳은 Ctrl·Alt+휠로
   if (!(e.ctrlKey || e.altKey || e.metaKey || (e.target as HTMLElement).closest('#tlRuler'))) return;
   e.preventDefault();
-  setTlZoom(tlPx * Math.pow(1.0015, -e.deltaY), e.clientX);
+  // 휠 한 칸에 너무 튀지 않게(최대 ±25%), 한 화면 그림마다 한 번씩 모아서
+  const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  wheelAcc *= Math.pow(1.0015, -Math.max(-150, Math.min(150, dy)));
+  wheelX = e.clientX;
+  if (!wheelRaf) wheelRaf = requestAnimationFrame(() => { wheelRaf = 0; const f = wheelAcc; wheelAcc = 1; setTlZoom(tlPx * f, wheelX); });
 }, { passive: false });
 // 두 손가락 벌리기·오므리기 = 확대·축소
 let tlPinching = false;
