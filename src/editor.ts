@@ -78,6 +78,8 @@ export class Editor {
   curveK = +(localStorage.getItem('curveK') || 5);
   /** 곡률 고르게 0~10 (굽은 정도가 들쭉날쭉한 곳을 고르게) */
   curveFair = +(localStorage.getItem('curveFair') ?? 5);
+  /** 시작·끝 살리기 0~20 (양 끝을 화면 세기×5px만큼 그린 그대로 둔다) */
+  curveKeep = +(localStorage.getItem('curveKeep') ?? 4);
   /** 펜 끝 모양 */
   tip: 'round' | 'square' = localStorage.getItem('tip') === 'square' ? 'square' : 'round';
   /** 투시 가이드 */
@@ -1905,13 +1907,24 @@ export class Editor {
     if (xy.length < 2) return;
     let L = 0;
     const ds = xy.map((q, i) => (i ? (L += Math.hypot(q.x - xy[i - 1].x, q.y - xy[i - 1].y)) : 0));
+    // 시작·끝 살리기: 양 끝 keep 길이는 그린 그대로, 그다음 keep 길이 동안 정리된 선으로 서서히 넘어간다
+    const keep = Math.min((this.curveKeep * 5) / this.scale, total / 4);
+    const wOf = (t: number) => {
+      if (keep <= 0) return 1;
+      const e = Math.min(t, total - t);
+      const u = Math.min(1, Math.max(0, (e - keep) / keep));
+      return u * u * (3 - 2 * u);
+    };
     let j = 0;
-    const pts: Pt[] = xy.map((q, i) => {
+    const tmp = xy.map((q, i) => {
       const t = L ? (ds[i] / L) * total : 0;
       while (j < n - 2 && s.pts[j + 1].d < t) j++;
       const a = s.pts[j], b = s.pts[j + 1], u = b.d > a.d ? Math.min(1, Math.max(0, (t - a.d) / (b.d - a.d))) : 0;
-      return { x: q.x, y: q.y, w: a.w + (b.w - a.w) * u, p: a.p + (b.p - a.p) * u, d: ds[i] };
+      const k = wOf(t), ox = a.x + (b.x - a.x) * u, oy = a.y + (b.y - a.y) * u;
+      return { x: ox + (q.x - ox) * k, y: oy + (q.y - oy) * k, w: a.w + (b.w - a.w) * u, p: a.p + (b.p - a.p) * u, d: 0 };
     });
+    let D = 0;
+    const pts: Pt[] = tmp.map((q, i) => { if (i) D += Math.hypot(q.x - tmp[i - 1].x, q.y - tmp[i - 1].y); q.d = D; return q; });
     this.replacePts(s, pts);
   }
 
