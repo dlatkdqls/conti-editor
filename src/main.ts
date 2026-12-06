@@ -43,6 +43,7 @@ const editor = new Editor($('view') as HTMLCanvasElement, $('cmpCanvas') as HTML
     renderCamBox();
     renderCutMeta();
   },
+  mirrorMoved: () => renderMirror(),
   shape: (name) => toast(`✨ ${name}(으)로 바꿨습니다 (펜을 떼면 확정 · 되돌리기로 취소)`, 1800),
 });
 let lastTool: Tool = 'pen';
@@ -1289,6 +1290,8 @@ function renderCurve() {
   $<HTMLInputElement>('optCurve').checked = editor.curveOn;
   $<HTMLInputElement>('optCurveK').value = String(editor.curveK);
   $('optCurveKV').textContent = String(editor.curveK);
+  $<HTMLInputElement>('optCurveFair').value = String(editor.curveFair);
+  $('optCurveFairV').textContent = String(editor.curveFair);
 }
 function setCurve(on: boolean, say = false) {
   editor.curveOn = on;
@@ -1301,6 +1304,11 @@ $<HTMLInputElement>('optCurve').addEventListener('change', (e) => setCurve((e.ta
 $<HTMLInputElement>('optCurveK').addEventListener('input', (e) => {
   editor.curveK = +(e.target as HTMLInputElement).value;
   localStorage.setItem('curveK', String(editor.curveK));
+  renderCurve();
+});
+$<HTMLInputElement>('optCurveFair').addEventListener('input', (e) => {
+  editor.curveFair = +(e.target as HTMLInputElement).value;
+  localStorage.setItem('curveFair', String(editor.curveFair));
   renderCurve();
 });
 renderCurve();
@@ -1319,10 +1327,19 @@ mirrorSel.value = editor.mirror;
 mirrorSel.addEventListener('change', () => {
   editor.mirror = mirrorSel.value as MirrorMode;
   localStorage.setItem('mirror', editor.mirror);
-  mirrorSel.classList.toggle('on', editor.mirror !== 'off');
+  renderMirror();
   editor.render();
+  if (editor.mirror !== 'off' && !localStorage.getItem('ui.mirrorHint')) { localStorage.setItem('ui.mirrorHint', '1'); toast('🪞 보라색 동그라미(기준점)를 끌면 대칭 위치를 옮길 수 있어요. ⊕ 버튼은 가운데로', 5000); }
 });
-mirrorSel.classList.toggle('on', editor.mirror !== 'off');
+function renderMirror() {
+  mirrorSel.classList.toggle('on', editor.mirror !== 'off');
+  const b = $('btnMirrorCenter');
+  b.hidden = editor.mirror === 'off';
+  const moved = Math.abs(editor.mirrorAt.x - 0.5) > 1e-3 || Math.abs(editor.mirrorAt.y - 0.5) > 1e-3;
+  b.classList.toggle('on', moved);
+}
+$('btnMirrorCenter').addEventListener('click', () => { editor.setMirrorAt(0.5, 0.5); renderMirror(); toast('🪞 대칭 기준점을 가운데로'); });
+renderMirror();
 function toggleFlip() {
   editor.flipView = !editor.flipView;
   $('btnFlipView').classList.toggle('on', editor.flipView);

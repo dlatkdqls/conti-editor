@@ -69,6 +69,7 @@
       <select id="mirrorSel" title="미러 그리기 (대칭)">
       <option value="off">🪞 미러 끔</option><option value="x">🪞 좌우 대칭</option><option value="y">🪞 상하 대칭</option><option value="xy">🪞 4방향</option>
     </select>
+      <button id="btnMirrorCenter" class="icon" hidden title="대칭 기준점을 가운데로 (보라색 동그라미를 끌면 기준점이 옮겨지고, 옮겨져 있으면 이 버튼이 보라)">⊕</button>
     </div>
     <div class="subtab group" data-tab="view">
       <div class="group seg" id="views" title="보기">
@@ -610,6 +611,8 @@
     <label class="small"><input id="optCurve" type="checkbox" /> <b>〰 곡선 정리</b> — 펜을 떼면 손떨림을 걷어 내고 웨이브·곡선을 매끈하게 (툴바 〰 버튼으로도 켜고 끔)</label>
     <label class="col small">곡선 정리 세기 <span class="dim">(1 = 살짝 · 10 = 크게 단순하게)</span>
       <span class="row"><input id="optCurveK" type="range" min="1" max="10" /><b id="optCurveKV"></b></span></label>
+    <label class="col small">곡률 고르게 <span class="dim">(0 = 끔 · 올릴수록 굽은 정도가 고르게 이어져 물결이 예쁘게)</span>
+      <span class="row"><input id="optCurveFair" type="range" min="0" max="10" /><b id="optCurveFairV"></b></span></label>
     <label class="small"><input id="optShape" type="checkbox" /> <b>멈추면 모양 만들기</b> — 펜을 떼지 않고 잠깐 멈추면 직선·원·타원·세모·네모로 정리</label>
     <p class="dim small">형광펜·연필·수채화는 시작·끝 굵기 대신 일정한 굵기로 그립니다.</p>
     <div class="row end"><button id="optReset">기본값</button><button id="optClose" class="primary">닫기</button></div>

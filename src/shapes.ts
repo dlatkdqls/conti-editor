@@ -195,9 +195,52 @@ export function outline(s: Shape, step: number): P2[] {
  * 2) 남은 점을 지나는 매끈한 곡선(centripetal Catmull-Rom)으로 다시 잇는다
  * 양 끝은 그대로. step 간격으로 촘촘히 돌려준다
  */
-export function cleanCurve(pts: P2[], eps: number, step: number): P2[] {
-  const key = rdp(pts, eps);
-  if (key.length < 2) return pts.slice();
+export function cleanCurve(pts: P2[], eps: number, step: number, fair = 0): P2[] {
+  const out = splineThrough(rdp(pts, eps), step);
+  if (fair <= 0) return out;
+  // 굵은 간격(eps 정도)에서 곡률을 고르게 한 뒤 다시 매끈하게 잇는다
+  return splineThrough(fairCurve(out, Math.max(step, eps), fair), step);
+}
+
+/** 길이를 따라 고른 간격으로 다시 찍는다 */
+function resample(pts: P2[], h: number): P2[] {
+  const out: P2[] = [pts[0]];
+  let carry = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], L = dist(a, b);
+    let t = h - carry;
+    while (t <= L) { out.push({ x: a.x + ((b.x - a.x) * t) / L, y: a.y + ((b.y - a.y) * t) / L }); t += h; }
+    carry = L - (t - h);
+  }
+  const last = pts[pts.length - 1];
+  if (dist(out[out.length - 1], last) > h * 0.3) out.push(last); else out[out.length - 1] = last;
+  return out;
+}
+
+/**
+ * 곡률 고르게 다듬기 (Taubin λ|μ): 굽은 정도가 들쭉날쭉한 곳을 고르게 펴되
+ * 보통 스무딩처럼 곡선이 쪼그라들지 않는다. 양 끝은 고정. iters가 클수록 더 고르게
+ */
+function fairCurve(pts: P2[], step: number, iters: number): P2[] {
+  let P = resample(pts, step);
+  const n = P.length;
+  if (n < 5) return P;
+  const lam = 0.5, mu = -0.53;
+  const pass = (k: number) => {
+    const Q = P.map((p) => ({ ...p }));
+    for (let i = 1; i < n - 1; i++) {
+      Q[i].x = P[i].x + k * ((P[i - 1].x + P[i + 1].x) / 2 - P[i].x);
+      Q[i].y = P[i].y + k * ((P[i - 1].y + P[i + 1].y) / 2 - P[i].y);
+    }
+    P = Q;
+  };
+  for (let t = 0; t < iters; t++) { pass(lam); pass(mu); }
+  return P;
+}
+
+/** 점들을 지나는 매끈한 곡선 (centripetal Catmull-Rom) */
+function splineThrough(key: P2[], step: number): P2[] {
+  if (key.length < 2) return key.slice();
   if (key.length === 2) {
     const [a, b] = key, n = Math.max(1, Math.ceil(dist(a, b) / step));
     return Array.from({ length: n + 1 }, (_, k) => ({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n }));

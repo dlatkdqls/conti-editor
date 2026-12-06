@@ -39,6 +39,7 @@ export interface EditorEvents {
   pen: () => void;
   pick: (hex: string) => void;
   shape?: (name: string) => void;
+  mirrorMoved?: () => void;
   lasso?: (active: boolean) => void;
   /** 우클릭으로 객체를 골랐을 때 (null = 빈 곳) */
   picked?: (l: Layer | null) => void;
@@ -75,6 +76,8 @@ export class Editor {
   /** 펜을 떼면 곡선 정리 (웨이브 등), 세기 1~10 */
   curveOn = localStorage.getItem('curveOn') === '1';
   curveK = +(localStorage.getItem('curveK') || 5);
+  /** 곡률 고르게 0~10 (굽은 정도가 들쭉날쭉한 곳을 고르게) */
+  curveFair = +(localStorage.getItem('curveFair') ?? 5);
   /** 펜 끝 모양 */
   tip: 'round' | 'square' = localStorage.getItem('tip') === 'square' ? 'square' : 'round';
   /** 투시 가이드 */
@@ -84,6 +87,8 @@ export class Editor {
   private vpDrag: { id: number; i: number } | null = null;
   /** 미러 그리기 */
   mirror: MirrorMode = (['off', 'x', 'y', 'xy'].includes(localStorage.getItem('mirror') || '') ? localStorage.getItem('mirror') : 'off') as MirrorMode;
+  /** 대칭 기준점 (컷 비율 0~1, 가운데 0.5) — 보라색 동그라미를 끌어 옮긴다 */
+  mirrorAt: { x: number; y: number } = (() => { try { const v = JSON.parse(localStorage.getItem('mirrorAt') || ''); if (isFinite(v.x) && isFinite(v.y)) return v; } catch { /* 없음 */ } return { x: 0.5, y: 0.5 }; })();
   /** 화면만 좌우로 뒤집어 보기 */
   flipView = false;
   /** 투시 스냅: 선을 소실점 방향으로 */
@@ -520,6 +525,8 @@ export class Editor {
     const type = e.pointerType;
     if (type === 'touch' && this.touchOff) { e.preventDefault(); return; }
     // 스포이드 (PC에서는 펜을 든 채 Alt+클릭도 된다)
+    // 대칭 기준점 끌기
+    if (this.hitMirror(e) && !(type === 'touch' && (this.penDown || this.touches.size)) && !(type === 'mouse' && e.button !== 0)) { this.mirrorDown(e); return; }
     // 투시 소실점 끌기
     if (this.perspOn && this.cut.persp && !(type === 'touch' && (this.penDown || this.touches.size)) && !(type === 'mouse' && e.button !== 0)) {
       const i = this.hitVP(e);
@@ -982,8 +989,9 @@ export class Editor {
   private bbox() {
     const s0 = this.stroke!, c = this.cut!;
     const s = { minX: s0.minX, minY: s0.minY, maxX: s0.maxX, maxY: s0.maxY };
-    if (s0.mir === 'x' || s0.mir === 'xy') { s.minX = Math.min(s.minX, c.w - s0.maxX); s.maxX = Math.max(s.maxX, c.w - s0.minX); }
-    if (s0.mir === 'y' || s0.mir === 'xy') { s.minY = Math.min(s.minY, c.h - s0.maxY); s.maxY = Math.max(s.maxY, c.h - s0.minY); }
+    const ax = this.mirAxis(c);
+    if (s0.mir === 'x' || s0.mir === 'xy') { s.minX = Math.min(s.minX, 2 * ax.x - s0.maxX); s.maxX = Math.max(s.maxX, 2 * ax.x - s0.minX); }
+    if (s0.mir === 'y' || s0.mir === 'xy') { s.minY = Math.min(s.minY, 2 * ax.y - s0.maxY); s.maxY = Math.max(s.maxY, 2 * ax.y - s0.minY); }
     const x = Math.max(0, Math.floor(s.minX)), y = Math.max(0, Math.floor(s.minY));
     const x2 = Math.min(c.w, Math.ceil(s.maxX)), y2 = Math.min(c.h, Math.ceil(s.maxY));
     return { x, y, w: x2 - x, h: y2 - y };
@@ -994,11 +1002,11 @@ export class Editor {
   private mir(g: CanvasRenderingContext2D, draw: () => void, mode: MirrorMode = this.stroke?.mir || 'off') {
     draw();
     if (mode === 'off' || !this.cut) return;
-    const c = this.cut;
+    const ax = this.mirAxis(this.cut);
     const vs: [number, number][] = mode === 'x' ? [[-1, 1]] : mode === 'y' ? [[1, -1]] : [[-1, 1], [1, -1], [-1, -1]];
     for (const [sx, sy] of vs) {
       g.save();
-      g.translate(sx < 0 ? c.w : 0, sy < 0 ? c.h : 0);
+      g.translate(sx < 0 ? 2 * ax.x : 0, sy < 0 ? 2 * ax.y : 0);
       g.scale(sx, sy);
       draw();
       g.restore();
@@ -1011,10 +1019,58 @@ export class Editor {
     g.lineWidth = 1.5 / this.scale;
     g.setLineDash([8 / this.scale, 6 / this.scale]);
     g.beginPath();
-    if (this.mirror === 'x' || this.mirror === 'xy') { g.moveTo(c.w / 2, 0); g.lineTo(c.w / 2, c.h); }
-    if (this.mirror === 'y' || this.mirror === 'xy') { g.moveTo(0, c.h / 2); g.lineTo(c.w, c.h / 2); }
+    const ax = this.mirAxis(c);
+    if (this.mirror === 'x' || this.mirror === 'xy') { g.moveTo(ax.x, 0); g.lineTo(ax.x, c.h); }
+    if (this.mirror === 'y' || this.mirror === 'xy') { g.moveTo(0, ax.y); g.lineTo(c.w, ax.y); }
+    g.stroke();
+    // 기준점 손잡이: 끌어서 옮긴다
+    g.setLineDash([]);
+    g.fillStyle = 'rgba(156,39,176,0.9)';
+    g.strokeStyle = '#fff';
+    g.lineWidth = 2 / this.scale;
+    g.beginPath();
+    g.arc(ax.x, ax.y, 9 / this.scale, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.beginPath();
+    g.moveTo(ax.x - 5 / this.scale, ax.y); g.lineTo(ax.x + 5 / this.scale, ax.y);
+    g.moveTo(ax.x, ax.y - 5 / this.scale); g.lineTo(ax.x, ax.y + 5 / this.scale);
     g.stroke();
     g.restore();
+  }
+
+  /** 대칭 기준점 (컷 좌표) */
+  private mirAxis(c: Cut) { return { x: c.w * this.mirrorAt.x, y: c.h * this.mirrorAt.y }; }
+
+  /** 대칭 기준점을 정한다 (컷 비율). 저장하고 다시 그린다 */
+  setMirrorAt(x: number, y: number) {
+    this.mirrorAt = { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+    localStorage.setItem('mirrorAt', JSON.stringify(this.mirrorAt));
+    this.render();
+  }
+
+  private hitMirror(e: PointerEvent): boolean {
+    if (this.mirror === 'off' || !this.cut) return false;
+    const r = this.view.getBoundingClientRect(), ax = this.mirAxis(this.cut);
+    const sx = r.left + this.toScreenX(ax.x), sy = r.top + this.oy + ax.y * this.scale;
+    return Math.hypot(e.clientX - sx, e.clientY - sy) < (e.pointerType === 'mouse' ? 14 : 26);
+  }
+
+  /** 기준점 끌기: 가운데 가까이 오면 가운데에 붙는다 */
+  private mirrorDown(e: PointerEvent) {
+    const c = this.cut!;
+    this.capture(e.pointerId);
+    this.drag = {
+      id: e.pointerId,
+      move: (ev) => {
+        const p = this.toCut(ev), snap = 14 / this.scale;
+        let x = p.x, y = p.y;
+        if (Math.abs(x - c.w / 2) < snap) x = c.w / 2;
+        if (Math.abs(y - c.h / 2) < snap) y = c.h / 2;
+        this.setMirrorAt(x / c.w, y / c.h);
+      },
+      up: () => this.ev.mirrorMoved?.(),
+    };
   }
 
   /* ================= 어니언 스킨 ================= */
@@ -1845,7 +1901,7 @@ export class Editor {
     const total = s.pts[n - 1].d;
     if (total * this.scale < 30) return; // 점·짧은 빗금은 그대로
     const eps = (1.5 + this.curveK) / this.scale; // 화면 2.5~11.5px 떨림을 걷는다
-    const xy = cleanCurve(s.pts, eps, Math.max(0.75, 1.5 / this.scale));
+    const xy = cleanCurve(s.pts, eps, Math.max(0.75, 1.5 / this.scale), this.curveFair * 8);
     if (xy.length < 2) return;
     let L = 0;
     const ds = xy.map((q, i) => (i ? (L += Math.hypot(q.x - xy[i - 1].x, q.y - xy[i - 1].y)) : 0));
