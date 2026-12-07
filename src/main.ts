@@ -1752,8 +1752,9 @@ function layoutTimeline() {
   const inner = $('tlInner');
   const clipEnd = Math.max(0, ...[...(project.clips || []), ...(project.vclips || [])].map((k) => k.start + k.len));
   const end = tlEnd();
-  // 전체 길이 뒤에도 조금 여유를 두어 바깥(흐린 곳)이 보이게
-  const width = Math.max(x, (bgmLen || 0) * tlPx, clipEnd * tlPx, end * tlPx + Math.max(120, $('tlScroll').clientWidth * 0.25));
+  // 내용·아웃·재생 막대 중 가장 뒤보다도 여유를 두어 바깥(흐린 곳)이 보이고, 그 뒤에 아웃을 잡을 수 있게
+  const far = Math.max(x / tlPx, bgmLen || 0, clipEnd, end, tlp.t);
+  const width = far * tlPx + Math.max(160, $('tlScroll').clientWidth * 0.35);
   inner.style.width = width + 'px';
   $('tlEndMk').style.left = end * tlPx + 'px';
   $('tlInMk').style.width = tlIn() * tlPx + 'px';
@@ -2943,9 +2944,11 @@ function tlSeek(t: number) {
   const { total } = layoutCuts(project.cuts);
   void total;
   const fps = fpsOf();
-  // 재생 막대는 내용 끝(또는 아웃 중 늦은 곳)까지 갈 수 있다 — 아웃을 뒤로 다시 잡을 수 있게
-  tlp.t = Math.max(0, Math.min(Math.max(tlEnd(), contentEnd()) - 1 / fps / 2, t));
-  moveHead();
+  // 재생 막대는 인·아웃 밖으로도, 내용 끝 뒤로도 갈 수 있다 (거기서 인·아웃을 잡을 수 있게). 너무 멀리는 못 가게 10분 여유
+  tlp.t = Math.max(0, Math.min(Math.max(tlEnd(), contentEnd()) + 600, t));
+  void fps;
+  // 눈금자 끝 가까이 가면 타임라인을 늘린다
+  if ((tlp.t + 2) * tlPx > $('tlInner').offsetWidth) layoutTimeline(); else moveHead();
   // 재생 막대가 화면 밖으로 나가면 따라간다
   const sc = $('tlScroll'), x = tlp.t * tlPx;
   if (x < sc.scrollLeft + 20 || x > sc.scrollLeft + sc.clientWidth - 40) sc.scrollLeft = Math.max(0, x - sc.clientWidth * 0.3);
