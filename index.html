@@ -189,7 +189,7 @@
         <div class="row wrap durrow">
           <label class="row">시간 <input id="cutDur" type="number" min="0" step="0.1" title="초" /> 초</label>
           <label class="row">= <input id="cutFrames" type="number" min="1" step="1" title="프레임" /> 프레임</label>
-          <label class="row">@ <select id="projFps" title="초당 프레임 (프로젝트 전체)"><option>24</option><option>25</option><option>30</option></select> fps</label>
+          <label class="row">@ <select id="projFps" title="초당 프레임 (프로젝트 전체 · 내보내는 영상도 이 값)"><option>12</option><option>15</option><option>24</option><option>25</option><option>30</option><option>48</option><option>50</option><option>60</option></select> fps</label>
         </div>
         <p class="dim small" id="totalDur"></p>
       </section>
@@ -321,6 +321,7 @@
         <button id="tlClrIO" class="mini" title="인·아웃 지우기 (처음~끝 전체)">✕</button>
       </span>
       <label class="small row" title="← → 방향키로 재생 막대를 1프레임씩, Shift+방향키로 이 칸만큼 움직입니다"><span>Shift ←→</span><input id="tlStepN" type="number" min="1" max="999" style="width:3.6em" /><span>f</span></label>
+      <label class="small row" title="초당 프레임 (프로젝트 전체 · 내보내는 영상·Resolve도 이 값). 바꿔도 컷 길이(초)는 그대로이고 프레임 수가 다시 계산됩니다"><select id="tlFps"><option>12</option><option>15</option><option>24</option><option>25</option><option>30</option><option>48</option><option>50</option><option>60</option></select><span>fps</span></label>
       <button id="tlEdit" class="mini" title="미리보기를 닫고 재생 막대가 있는 컷을 편집" hidden>✎ 편집으로</button>
       <span id="tlInfo" class="dim small"></span>
       <span id="vcPanel" class="row small" hidden>
@@ -345,10 +346,10 @@
         <div id="tlLabVid"></div>
         <div class="tll tll-add"><button id="tlAddVTrack" class="mini" title="영상 트랙을 한 줄 더 (위 줄일수록 위에 겹칩니다)">＋ 영상 트랙</button></div>
         <div class="tll tll-v">🎬 <input class="tname" data-key="pic" /></div>
-        <div class="tll tll-a"><span>🔊 <input class="tname" data-key="snd" /></span><button id="muteSnd" class="mini" title="컷 사운드 트랙 끄기/켜기">켬</button></div>
+        <div class="tll tll-a" data-trk="snd"><span>🔊 <input class="tname" data-key="snd" /></span><button id="muteSnd" class="mini" title="컷 사운드 트랙 끄기/켜기">켬</button></div>
         <div id="tlLabFree"></div>
         <div class="tll tll-add"><button id="tlAddTrack" class="mini" title="사운드 클립 트랙을 한 줄 더">＋ 사운드 트랙</button></div>
-        <div class="tll tll-a"><span>🎵 <input class="tname" data-key="bgm" /></span><button id="muteBgm" class="mini" title="음악 트랙 끄기/켜기">켬</button>
+        <div class="tll tll-a" data-trk="bgm"><span>🎵 <input class="tname" data-key="bgm" /></span><button id="muteBgm" class="mini" title="음악 트랙 끄기/켜기">켬</button>
           <button id="bgmAdd" class="mini" title="영상 전체에 깔 음악 넣기">＋</button><button id="bgmDel" class="mini" title="음악 빼기">✕</button></div>
         <div class="tll tll-vol small">음악 크기 <input id="bgmVol" type="range" min="0" max="100" value="60" /> <span id="bgmName" class="dim bgmname"></span></div>
       </div>
@@ -359,10 +360,10 @@
           <div id="tlVid"></div>
           <div class="tltrack tladd"></div>
           <div id="tlTrack"></div>
-          <div id="tlSnd" class="tltrack"></div>
+          <div id="tlSnd" class="tltrack" data-trk="snd"></div>
           <div id="tlFree"></div>
           <div class="tltrack tladd"></div>
-          <div id="tlBgm" class="tltrack"></div>
+          <div id="tlBgm" class="tltrack" data-trk="bgm"></div>
           <div id="tlHead"><div class="knob"></div></div>
           <div id="tlEndMk" title="아웃 뒤 (재생·내보내기 안 함)"></div>
           <div id="tlInMk" title="인 앞 (재생·내보내기 안 함)"></div>

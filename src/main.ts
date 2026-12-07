@@ -965,6 +965,7 @@ function fillFrames() {
   cutFrames.disabled = !c;
   cutFrames.value = c ? String(Math.round(c.duration * fpsOf())) : '';
   projFps.value = String(fpsOf());
+  $<HTMLSelectElement>('tlFps').value = String(fpsOf());
   const total = project.cuts.reduce((t, x) => t + durOf(x), 0);
   $('totalDur').textContent = project.cuts.length ? `전체 ${project.cuts.length}컷 · ${fmtTime(total, fpsOf())} (${Math.round(total * fpsOf())}프레임)` : '';
   layoutTimeline();
@@ -975,12 +976,18 @@ cutFrames.addEventListener('input', onInfo((c) => {
   if (!isNaN(f) && f >= 0) { c.duration = round3(f / fpsOf()); cutDur.value = String(c.duration); }
   fillFrames();
 }));
-projFps.addEventListener('change', () => {
-  project.fps = +projFps.value || 24;
+function setFps(v: number) {
+  const old = fpsOf();
+  project.fps = v || 24;
+  projFps.value = $<HTMLSelectElement>('tlFps').value = String(fpsOf());
+  if (old !== fpsOf()) toast(`초당 ${fpsOf()}프레임으로 바꿨습니다. 컷 길이(초)는 그대로, 내보내는 영상도 ${fpsOf()}fps`, 2500);
   fillFrames();
   renderCuts();
+  if (!tl.hidden) renderTimeline();
   scheduleSave();
-});
+}
+projFps.addEventListener('change', () => setFps(+projFps.value));
+$<HTMLSelectElement>('tlFps').addEventListener('change', (e) => setFps(+(e.target as HTMLSelectElement).value));
 
 /* ---- 컷 사운드 ---- */
 let previewAudio: HTMLAudioElement | null = null;
@@ -2126,24 +2133,44 @@ $('tlScroll').addEventListener('wheel', (e) => {
 }, { passive: false });
 // Alt+휠 = 사운드·영상 트랙 높이 (파형이 커진다). 기기마다 기억
 let trH = Math.max(24, Math.min(160, +(localStorage.getItem('trackH') || 34) || 34));
+// 트랙마다 따로 정한 높이 (snd·bgm·a0·v0… → px). 없으면 trH
+let trHs: Record<string, number> = (() => { try { return JSON.parse(localStorage.getItem('trackHs') || '{}') || {}; } catch { return {}; } })();
 let trRedraw = 0;
-function setTrackH(h: number) {
-  h = Math.max(24, Math.min(160, Math.round(h)));
-  if (h === trH) return;
-  trH = h;
-  $('timeline').style.setProperty('--trh', h + 'px');
-  localStorage.setItem('trackH', String(h));
+const clampH = (h: number) => Math.max(24, Math.min(160, Math.round(h)));
+function applyTrackHs() {
+  document.querySelectorAll<HTMLElement>('#timeline [data-trk]').forEach((el) => {
+    const h = trHs[el.dataset.trk!];
+    if (h) el.style.setProperty('--trh', h + 'px'); else el.style.removeProperty('--trh');
+  });
+}
+/** Alt+휠: 트랙 위면 그 트랙만, 트랙 밖(눈금·그림 줄)이면 모든 트랙을 함께 */
+function scaleTrackH(key: string | undefined, f: number) {
+  if (key) {
+    const h = clampH((trHs[key] || trH) * f);
+    if (h === trHs[key]) return;
+    trHs[key] = h;
+  } else {
+    trH = clampH(trH * f);
+    for (const k of Object.keys(trHs)) trHs[k] = clampH(trHs[k] * f);
+    $('timeline').style.setProperty('--trh', trH + 'px');
+    localStorage.setItem('trackH', String(trH));
+  }
+  localStorage.setItem('trackHs', JSON.stringify(trHs));
+  applyTrackHs();
   // 파형은 높이가 정해진 뒤 한 번에 다시 그린다
   clearTimeout(trRedraw);
-  trRedraw = window.setTimeout(() => renderTimeline(), 180);
+  trRedraw = window.setTimeout(() => { audioKey = ''; renderTimeline(); }, 180);
 }
 $('timeline').style.setProperty('--trh', trH + 'px');
+applyTrackHs();
 document.querySelector<HTMLElement>('.tlbody')!.addEventListener('wheel', (e) => {
   if (!e.altKey || e.ctrlKey || e.metaKey) return;
   e.preventDefault();
   const d = e.deltaY || e.deltaX; // Alt+휠을 가로 휠로 바꾸는 브라우저도 있다
   if (!d) return;
-  setTrackH(trH * (d < 0 ? 1.15 : 1 / 1.15));
+  // 이름표 칸이나 트랙 줄 위 → 그 트랙. 클립 위도 그 클립이 놓인 트랙
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-trk]');
+  scaleTrackH(el?.dataset.trk, d < 0 ? 1.15 : 1 / 1.15);
 }, { passive: false });
 // 두 손가락 벌리기·오므리기 = 확대·축소
 let tlPinching = false;
@@ -2176,7 +2203,6 @@ type AnyClip = AudioClip | VideoClip;
 type Kind = 'a' | 'v';
 let selClip = '';
 const clipDur = new Map<Blob, number>();
-const ROW = () => trH + 2; // 트랙 한 줄 높이(사이 띄움 포함, Alt+휠로 바뀜)
 const clipsOf = (kind: Kind): AnyClip[] => (kind === 'a' ? project.clips : project.vclips) || [];
 const tnameDefault = (key: string) => key === 'pic' ? '그림' : key === 'snd' ? '컷 사운드' : key === 'bgm' ? '음악' : key[0] === 'a' ? `사운드 ${+key.slice(1) + 1}` : `영상 ${+key.slice(1) + 1}`;
 const tname = (key: string) => project.tnames?.[key] || tnameDefault(key);
@@ -2312,6 +2338,8 @@ function renderClipTracks() {
       lab.appendChild(l);
       const row = document.createElement('div');
       row.className = 'tltrack' + (trackMuted(kind, i) ? ' muted' : '');
+      l.dataset.trk = row.dataset.trk = kind + i;
+      if (trHs[kind + i]) { l.style.setProperty('--trh', trHs[kind + i] + 'px'); row.style.setProperty('--trh', trHs[kind + i] + 'px'); }
       box.appendChild(row);
       rows[i] = row;
       clipRows[kind] = rows;
@@ -2531,8 +2559,16 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
       // 밀려났던 클립은 처음 자리로 돌린 뒤 다시 민다
       for (const [x, st] of orig) if (!moving.has(x)) x.start = st;
       const n = trackCount(kind);
-      const step = Math.round((e.clientY - sy) / ROW()) * (kind === 'v' ? -1 : 1); // 영상 줄은 위가 큰 번호
-      const tr = Math.max(0, Math.min(n - 1, t0 + step));
+      // 손가락·마우스가 있는 줄 (트랙마다 높이가 달라서 줄 위치로 찾는다)
+      let tr = t0;
+      const rs = (clipRows[kind] || rows).map((r, i) => ({ i, b: r.getBoundingClientRect() })).filter((x) => x.b.height);
+      const hit = rs.find((x) => e.clientY >= x.b.top - 1 && e.clientY < x.b.bottom + 1);
+      if (hit) tr = hit.i;
+      else if (rs.length && Math.abs(e.clientY - sy) > 4) {
+        const top = rs.reduce((a, b) => (a.b.top < b.b.top ? a : b)), bot = rs.reduce((a, b) => (a.b.bottom > b.b.bottom ? a : b));
+        if (e.clientY < top.b.top) tr = top.i; else if (e.clientY >= bot.b.bottom) tr = bot.i;
+      }
+      tr = Math.max(0, Math.min(n - 1, tr));
       k.start = round3(s0 + delta);
       k.track = tr;
       for (const g of group) {
