@@ -383,3 +383,11 @@ input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="
 
 /* 전체 화면 켜짐 */
 #btnFull.on { background: var(--sel); border-color: var(--sel); color: #fff; }
+
+/* 트랙 높이 손잡이 (이름표 아래 끝) */
+.tll-a { position: relative; }
+.trgrip { position: absolute; left: 0; right: 0; bottom: -3px; height: 9px; cursor: row-resize; touch-action: none; z-index: 3; }
+.trgrip::after { content: ''; position: absolute; left: 30%; right: 30%; bottom: 3px; height: 2px; border-radius: 2px; background: #ffffff22; }
+.trgrip:hover::after, .trgrip.on::after { background: var(--sel); left: 10%; right: 10%; }
+body.narrow .trgrip { height: 14px; bottom: -6px; }
+body.narrow .trgrip::after { bottom: 6px; }

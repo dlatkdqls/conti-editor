@@ -2162,8 +2162,45 @@ function scaleTrackH(key: string | undefined, f: number) {
   clearTimeout(trRedraw);
   trRedraw = window.setTimeout(() => { audioKey = ''; renderTimeline(); }, 180);
 }
+/** 한 트랙 높이를 바로 정하기 (끌기·두 손가락) */
+function setTrackHKey(key: string, h: number) {
+  h = clampH(h);
+  if (h === (trHs[key] || trH)) return;
+  trHs[key] = h;
+  localStorage.setItem('trackHs', JSON.stringify(trHs));
+  applyTrackHs();
+  clearTimeout(trRedraw);
+  trRedraw = window.setTimeout(() => { audioKey = ''; renderTimeline(); }, 180);
+}
+/** 이름표 아래 끝 손잡이: 위아래로 끌면 그 트랙 높이 (손가락·펜·마우스). 두 번 누르면 기본 높이 */
+function addTrackGrip(lab: HTMLElement, key: string) {
+  if (lab.querySelector(':scope > .trgrip')) return;
+  const g = document.createElement('div');
+  g.className = 'trgrip';
+  g.title = '위아래로 끌어 이 트랙 높이 바꾸기 (두 번 누르면 기본)';
+  lab.appendChild(g);
+  g.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const y0 = e.clientY, h0 = trHs[key] || trH, id = e.pointerId;
+    g.classList.add('on');
+    const mv = (ev: PointerEvent) => { if (ev.pointerId === id) setTrackHKey(key, h0 + ev.clientY - y0); };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      g.classList.remove('on');
+      window.removeEventListener('pointermove', mv);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  });
+  g.addEventListener('dblclick', () => { delete trHs[key]; localStorage.setItem('trackHs', JSON.stringify(trHs)); applyTrackHs(); audioKey = ''; renderTimeline(); });
+}
 $('timeline').style.setProperty('--trh', trH + 'px');
 applyTrackHs();
+document.querySelectorAll<HTMLElement>('.tllabels > .tll-a[data-trk]').forEach((l) => addTrackGrip(l, l.dataset.trk!));
 document.querySelector<HTMLElement>('.tlbody')!.addEventListener('wheel', (e) => {
   if (!e.altKey || e.ctrlKey || e.metaKey) return;
   e.preventDefault();
@@ -2178,11 +2215,23 @@ let tlPinching = false;
 {
   const sc = $('tlScroll');
   let d0 = 0, px0 = 0;
+  // 두 손가락: 가로로 벌리면 시간 확대·축소, 세로로 벌리면 그 자리 트랙 높이
+  let vKey = '', vy0 = 0, vh0 = 0;
   const dist = (t: TouchList) => Math.abs(t[0].clientX - t[1].clientX);
-  sc.addEventListener('touchstart', (e) => { if (e.touches.length === 2) { tlPinching = true; d0 = Math.max(20, dist(e.touches)); px0 = tlPx; } }, { passive: true });
+  const distY = (t: TouchList) => Math.abs(t[0].clientY - t[1].clientY);
+  sc.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 2) return;
+    tlPinching = true; d0 = Math.max(20, dist(e.touches)); px0 = tlPx; vKey = '';
+    if (distY(e.touches) > dist(e.touches) * 1.3) {
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2, my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const el = (document.elementFromPoint(mx, my) as HTMLElement | null)?.closest<HTMLElement>('[data-trk]');
+      if (el) { vKey = el.dataset.trk!; vy0 = Math.max(20, distY(e.touches)); vh0 = trHs[vKey] || trH; }
+    }
+  }, { passive: true });
   sc.addEventListener('touchmove', (e) => {
     if (!tlPinching || e.touches.length !== 2) return;
     e.preventDefault();
+    if (vKey) { setTrackHKey(vKey, vh0 * Math.max(20, distY(e.touches)) / vy0); return; }
     setTlZoom(px0 * Math.max(20, dist(e.touches)) / d0, (e.touches[0].clientX + e.touches[1].clientX) / 2);
   }, { passive: false });
   const end = (e: TouchEvent) => { if (e.touches.length < 2) tlPinching = false; };
@@ -2340,6 +2389,7 @@ function renderClipTracks() {
       const row = document.createElement('div');
       row.className = 'tltrack' + (trackMuted(kind, i) ? ' muted' : '');
       l.dataset.trk = row.dataset.trk = kind + i;
+      addTrackGrip(l, kind + i);
       if (trHs[kind + i]) { l.style.setProperty('--trh', trHs[kind + i] + 'px'); row.style.setProperty('--trh', trHs[kind + i] + 'px'); }
       box.appendChild(row);
       rows[i] = row;
