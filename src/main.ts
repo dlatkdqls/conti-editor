@@ -1,3 +1,4 @@
+import { UI_SCALES, setUiScale, uiScale } from './uiscale'; // 가장 먼저 (좌표 보정)
 import './style.css';
 import { cutOrder, newBlankProject, newCut, newProject, nextCutNo, relabel, shotOf, STATUS_LABEL, uid, verTag, camPreset, camTimes, CAM_MOVES, transText, type Cam, type CamMove, type Cut, type CutStatus, type Project, type Trans, type AudioClip, type VideoClip, type ImageLayer, type Layer, type Take } from './model';
 import { Editor, type Tool, type ViewMode, type ShapeKind, type MirrorMode } from './editor';
@@ -3148,7 +3149,14 @@ setView(editor.compare);
 ovAlpha.addEventListener('input', () => { editor.overlayAlpha = +ovAlpha.value / 100; editor.render(); });
 
 /* 컷 목록·정보 칸 열고 닫기 (좁은 화면에서는 그림 위에 떠서 열린다) */
-const narrowMq = window.matchMedia('(max-width: 1400px)');
+// 좁은 화면: 화면 크기(배율)를 키우면 쓸 수 있는 폭이 줄어 좁은 배치가 된다 (innerWidth는 배율로 보정됨)
+const narrowMq = { matches: window.innerWidth <= 1400 };
+function checkWidth() {
+  document.body.classList.toggle('w1100', window.innerWidth <= 1100);
+  const m = window.innerWidth <= 1400;
+  if (m !== narrowMq.matches) { narrowMq.matches = m; applyPanels(); }
+}
+window.addEventListener('resize', checkWidth);
 const panelKey = (id: string) => `ui.${id}.${narrowMq.matches ? 'narrow' : 'wide'}`;
 function applyPanels() {
   for (const id of ['cutlist', 'side']) {
@@ -3165,7 +3173,7 @@ function togglePanel(id: string) {
 }
 $('btnCuts').addEventListener('click', () => togglePanel('cutlist'));
 $('btnSide').addEventListener('click', () => togglePanel('side'));
-narrowMq.addEventListener('change', applyPanels);
+checkWidth();
 applyPanels();
 if (narrowMq.matches && !localStorage.getItem('ui.narrowHint')) {
   localStorage.setItem('ui.narrowHint', '1');
@@ -3948,6 +3956,32 @@ $('emptyImport').addEventListener('click', () => $('btnImport').click());
 $('newCancel').addEventListener('click', () => dlgNew.close());
 $('newGo').addEventListener('click', () => doNew());
 $('mnFit').addEventListener('click', () => { dlgMenu.close(); editor.fit(); });
+/* ---- 화면 크기 (기기마다) ---- */
+{
+  const sel = $<HTMLSelectElement>('mnScale');
+  sel.innerHTML = UI_SCALES.map((p) => `<option value="${p}">${p}%</option>`).join('');
+  const show = () => { sel.value = String(Math.round(uiScale() * 100)); if (!sel.value) sel.value = '100'; };
+  show();
+  sel.addEventListener('change', () => { setUiScale(+sel.value); afterScale(); });
+  // Ctrl+Alt+= / Ctrl+Alt+- / Ctrl+Alt+0
+  window.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey && e.altKey) || e.metaKey) return;
+    const cur = Math.round(uiScale() * 100);
+    let to = 0;
+    if (e.code === 'Equal' || e.code === 'NumpadAdd') to = UI_SCALES.find((p) => p > cur) ?? cur;
+    else if (e.code === 'Minus' || e.code === 'NumpadSubtract') to = [...UI_SCALES].reverse().find((p) => p < cur) ?? cur;
+    else if (e.code === 'Digit0' || e.code === 'Numpad0') to = 100;
+    if (!to) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (to !== cur) { setUiScale(to); afterScale(); }
+    show();
+  }, true);
+  function afterScale() {
+    toast(`화면 크기 ${Math.round(uiScale() * 100)}% (이 기기에만 · Ctrl+Alt+= / − / 0)`, 1800);
+    requestAnimationFrame(() => { editor.fit(); if (!tl.hidden) { audioKey = ''; renderTimeline(); } });
+  }
+}
 
 /* ================= 단축키 ================= */
 const typing = () => {

@@ -238,11 +238,10 @@ dialog .col button { text-align: left; }
 .spinner { width: 28px; height: 28px; border: 3px solid #fff4; border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-@media (max-width: 1100px) {
-  .tool { padding: 6px 8px; }
-  .sizebox input { width: 80px; }
-  .projname { width: 120px; }
-}
+/* 좁은 폭 (화면 크기 배율까지 친 폭으로 JS가 body.w1100을 붙인다) */
+body.w1100 .tool { padding: 6px 8px; }
+body.w1100 .sizebox input { width: 80px; }
+body.w1100 .projname { width: 120px; }
 #tlPrevSub { bottom: 18px; }
 
 .tname { background: transparent; border: 1px solid transparent; color: var(--text); font-size: 12px; flex: 1 1 auto; width: 40px; min-width: 24px; padding: 1px 3px; border-radius: 3px; }
