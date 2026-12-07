@@ -1349,7 +1349,7 @@ brushSel.addEventListener('change', () => {
   const k = brushSel.value as BrushKind;
   editor.brush = k;
   localStorage.setItem('brush', k);
-  editor.sizes.pen = brushSizes[k] ?? BRUSHES[k].size;
+  // 붓 종류를 바꿔도 지금 크기는 그대로 (붓마다 따로 기억하면 바꿀 때마다 크기가 달라져 헷갈린다)
   setTool('pen');
 });
 function renderPressure() {
@@ -4272,7 +4272,6 @@ async function start() {
   try {
     const s = JSON.parse(localStorage.getItem('sizes') || 'null');
     if (s) { editor.sizes.pen = s.pen || 6; editor.sizes.eraser = s.eraser || 30; editor.textSize = s.text || 48; }
-    if (brushSizes[editor.brush]) editor.sizes.pen = brushSizes[editor.brush]!;
   } catch { /* 무시 */ }
   setColor(localStorage.getItem('color') || '#e53935');
   setTool('pen');
