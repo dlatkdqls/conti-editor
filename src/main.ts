@@ -2124,8 +2124,8 @@ function setupBlockDrag(el: HTMLElement, moving: () => Cut[]) {
   el.addEventListener('pointercancel', up);
 }
 /* ===== 그림 자유 배치 켜고 끄기 ===== */
-function syncFreeBtn() { $('tlFree').classList.toggle('on', !!project.freePic); }
-$('tlFree').addEventListener('click', () => {
+function syncFreeBtn() { $('tlFreePic').classList.toggle('on', !!project.freePic); }
+$('tlFreePic').addEventListener('click', () => {
   const b = psnap();
   const own = capOwners();
   const on = !project.freePic;
