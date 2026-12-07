@@ -380,3 +380,6 @@ input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="
 .tccell.on { border-color: #ffa726; }
 .tccell video { width: 100%; max-height: 34vh; background: #000; display: block; }
 .tchead { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+
+/* 전체 화면 켜짐 */
+#btnFull.on { background: var(--sel); border-color: var(--sel); color: #fff; }

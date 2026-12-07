@@ -3956,6 +3956,25 @@ $('emptyImport').addEventListener('click', () => $('btnImport').click());
 $('newCancel').addEventListener('click', () => dlgNew.close());
 $('newGo').addEventListener('click', () => doNew());
 $('mnFit').addEventListener('click', () => { dlgMenu.close(); editor.fit(); });
+/* ---- 전체 화면 (주소창·즐겨찾기 줄 숨기기) ---- */
+{
+  const b = $('btnFull');
+  const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+  const doc = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
+  const isFull = () => !!(document.fullscreenElement || doc.webkitFullscreenElement);
+  if (!root.requestFullscreen && !root.webkitRequestFullscreen) b.hidden = true;
+  const show = () => { b.classList.toggle('on', isFull()); b.title = isFull() ? '전체 화면 끝내기 (주소창 다시 보이기)' : '전체 화면: 주소창·즐겨찾기 줄 숨기기 (한 번 더 누르면 돌아옴)'; };
+  b.addEventListener('click', async () => {
+    try {
+      if (isFull()) { if (document.exitFullscreen) await document.exitFullscreen(); else doc.webkitExitFullscreen?.(); }
+      else if (root.requestFullscreen) await root.requestFullscreen({ navigationUI: 'hide' });
+      else root.webkitRequestFullscreen?.();
+    } catch { toast('이 브라우저에서는 전체 화면을 열 수 없습니다', 2000); }
+  });
+  document.addEventListener('fullscreenchange', () => { show(); requestAnimationFrame(() => editor.fit()); });
+  document.addEventListener('webkitfullscreenchange', show);
+  show();
+}
 /* ---- 화면 크기 (기기마다) ---- */
 {
   const sel = $<HTMLSelectElement>('mnScale');
