@@ -391,3 +391,9 @@ input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="
 .trgrip:hover::after, .trgrip.on::after { background: var(--sel); left: 10%; right: 10%; }
 body.narrow .trgrip { height: 14px; bottom: -6px; }
 body.narrow .trgrip::after { bottom: 6px; }
+
+/* 아래로 내려도 위에 남는 눈금자 (JS가 세로 스크롤만큼 내린다) */
+#tlRuler { z-index: 5; background: #26262b; } /* 재생 막대(#tlHead, z 5, 뒤에 옴)보다는 아래 */
+.tll-ruler { position: relative; z-index: 6; background: var(--panel); }
+#tlRuler.stuck { box-shadow: 0 3px 6px #0008; }
+#tlHead .knob { z-index: 7; }

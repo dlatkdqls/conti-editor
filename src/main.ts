@@ -2201,6 +2201,18 @@ function addTrackGrip(lab: HTMLElement, key: string) {
 $('timeline').style.setProperty('--trh', trH + 'px');
 applyTrackHs();
 document.querySelectorAll<HTMLElement>('.tllabels > .tll-a[data-trk]').forEach((l) => addTrackGrip(l, l.dataset.trk!));
+// 아래로 내려도 눈금자(와 재생 막대 손잡이)는 늘 위에 보이게: 세로 스크롤만큼 따라 내린다
+{
+  const body = document.querySelector<HTMLElement>('.tlbody')!;
+  const stick = () => {
+    const y = body.scrollTop, tr = y ? `translateY(${y}px)` : '';
+    $('tlRuler').style.transform = tr;
+    document.querySelector<HTMLElement>('.tll-ruler')!.style.transform = tr;
+    document.querySelector<HTMLElement>('#tlHead .knob')!.style.transform = tr;
+    $('tlRuler').classList.toggle('stuck', y > 0);
+  };
+  body.addEventListener('scroll', stick, { passive: true });
+}
 document.querySelector<HTMLElement>('.tlbody')!.addEventListener('wheel', (e) => {
   if (!e.altKey || e.ctrlKey || e.metaKey) return;
   e.preventDefault();
