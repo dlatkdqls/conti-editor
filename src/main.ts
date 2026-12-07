@@ -1670,7 +1670,7 @@ function renderTimeline() {
       if (b.dataset.dragged) { delete b.dataset.dragged; return; }
       if ((e.target as HTMLElement).classList.contains('edge')) return;
       if (addKey(e)) { const key = 'c:' + c.id; if (msel.has(key)) msel.delete(key); else msel.add(key); paintSel(); return; }
-      if (msel.size) { msel.clear(); paintSel(); }
+      if (msel.size || selClip) { msel.clear(); selClip = ''; paintSel(); renderVcPanel(); }
       // 미리보기 중이면 한 번 누르기는 고르기만: 미리보기·자막은 그대로, 재생 막대만 그 컷으로
       if (tlp.shown) {
         const { starts } = layoutCuts(project.cuts);
@@ -2506,7 +2506,7 @@ function paintSel() {
 let nudgeT = 0;
 function nudgeSel(dir: -1 | 1, big: boolean) {
   const ks = msel.size ? allClips().filter((k) => msel.has('k:' + k.id)) : allClips().filter((k) => k.id === selClip);
-  if (!ks.length) { toast('먼저 옮길 영상·사운드 클립을 누르세요', 1500); return; }
+  if (!ks.length) { nudgeCutEdge(dir, big); return; }
   const fps = fpsOf();
   let n = big ? tlStepN : 1;
   // 맨 앞(0초)보다 앞으로는 못 간다
@@ -2521,6 +2521,35 @@ function nudgeSel(dir: -1 | 1, big: boolean) {
   scheduleSave();
   const k0 = ks[0];
   $('tlSelInfo').textContent = `${ks.length > 1 ? ks.length + '개 ' : ''}${dir > 0 ? '→' : '←'} ${n}f · 시작 ${fmtTime(k0.start, fps)}`;
+}
+/** 컷 블록을 골랐으면: 그 컷의 시작 경계를 1프레임(Shift면 설정한 프레임) 옮긴다.
+ *  앞 컷이 늘면 이 컷이 줄고(→), 반대도 같다(←). 이 컷 뒤의 시간은 그대로 */
+function nudgeCutEdge(dir: -1 | 1, big: boolean) {
+  const sel = project.cuts.filter((c) => msel.has('c:' + c.id));
+  const c = sel.length ? sel[0] : current();
+  if (!c) { toast('먼저 옮길 클립이나 컷을 누르세요', 1500); return; }
+  const i = project.cuts.indexOf(c);
+  if (i <= 0) { toast('첫 컷은 시작이 0초라 경계를 옮길 수 없습니다 (길이는 블록 오른쪽 끝을 끄세요)', 2500); return; }
+  const prev = project.cuts[i - 1];
+  const fps = fpsOf();
+  const pf = Math.max(1, Math.round(durOf(prev) * fps)), cf = Math.max(1, Math.round(durOf(c) * fps));
+  // 두 컷 모두 1프레임 넘게 남게
+  let n = big ? tlStepN : 1;
+  n = Math.min(n, dir > 0 ? cf - 1 : pf - 1);
+  if (n <= 0) { toast(dir > 0 ? '이 컷이 1프레임이라 더 줄일 수 없습니다' : '앞 컷이 1프레임이라 더 줄일 수 없습니다', 1800); return; }
+  const own = capOwners();
+  pBegin();
+  prev.duration = round3((pf + dir * n) / fps);
+  c.duration = round3((cf - dir * n) / fps);
+  prev.modified = c.modified = true;
+  relayClips(own);
+  clearTimeout(nudgeT);
+  nudgeT = window.setTimeout(() => { pCommit('컷 경계 이동'); renderCuts(); }, 700);
+  audioKey = '';
+  fillFrames();
+  scheduleSave();
+  const s0 = layoutCuts(project.cuts).starts[i] ?? 0;
+  $('tlSelInfo').textContent = `${c.tag || c.no} 시작 ${dir > 0 ? '→' : '←'} ${n}f · ${fmtTime(s0, fps)} (앞 ${prev.tag || prev.no} ${pf + dir * n}f · 이 컷 ${cf - dir * n}f)`;
 }
 /** 클립 위치를 화면에 (줄이 바뀌면 그 줄로) */
 function refreshClipEls() {
