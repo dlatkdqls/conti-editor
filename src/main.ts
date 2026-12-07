@@ -2114,14 +2114,36 @@ $('tlZoomFit').addEventListener('click', () => { const sc = $('tlScroll'); setTl
 // Ctrl(또는 Alt)+휠 = 확대·축소 (마우스 자리 기준)
 let wheelAcc = 1, wheelX = 0, wheelRaf = 0;
 $('tlScroll').addEventListener('wheel', (e) => {
-  // 눈금 위에서는 휠만으로, 다른 곳은 Ctrl·Alt+휠로
-  if (!(e.ctrlKey || e.altKey || e.metaKey || (e.target as HTMLElement).closest('#tlRuler'))) return;
+  // 눈금 위에서는 휠만으로, 다른 곳은 Ctrl+휠로 (Alt+휠은 트랙 높이)
+  if (e.altKey) return;
+  if (!(e.ctrlKey || e.metaKey || (e.target as HTMLElement).closest('#tlRuler'))) return;
   e.preventDefault();
   // 휠 한 칸에 너무 튀지 않게(최대 ±25%), 한 화면 그림마다 한 번씩 모아서
   const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
   wheelAcc *= Math.pow(1.0015, -Math.max(-150, Math.min(150, dy)));
   wheelX = e.clientX;
   if (!wheelRaf) wheelRaf = requestAnimationFrame(() => { wheelRaf = 0; const f = wheelAcc; wheelAcc = 1; setTlZoom(tlPx * f, wheelX); });
+}, { passive: false });
+// Alt+휠 = 사운드·영상 트랙 높이 (파형이 커진다). 기기마다 기억
+let trH = Math.max(24, Math.min(160, +(localStorage.getItem('trackH') || 34) || 34));
+let trRedraw = 0;
+function setTrackH(h: number) {
+  h = Math.max(24, Math.min(160, Math.round(h)));
+  if (h === trH) return;
+  trH = h;
+  $('timeline').style.setProperty('--trh', h + 'px');
+  localStorage.setItem('trackH', String(h));
+  // 파형은 높이가 정해진 뒤 한 번에 다시 그린다
+  clearTimeout(trRedraw);
+  trRedraw = window.setTimeout(() => renderTimeline(), 180);
+}
+$('timeline').style.setProperty('--trh', trH + 'px');
+document.querySelector<HTMLElement>('.tlbody')!.addEventListener('wheel', (e) => {
+  if (!e.altKey || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  const d = e.deltaY || e.deltaX; // Alt+휠을 가로 휠로 바꾸는 브라우저도 있다
+  if (!d) return;
+  setTrackH(trH * (d < 0 ? 1.15 : 1 / 1.15));
 }, { passive: false });
 // 두 손가락 벌리기·오므리기 = 확대·축소
 let tlPinching = false;
@@ -2154,7 +2176,7 @@ type AnyClip = AudioClip | VideoClip;
 type Kind = 'a' | 'v';
 let selClip = '';
 const clipDur = new Map<Blob, number>();
-const ROW = 36; // 트랙 한 줄 높이(사이 띄움 포함)
+const ROW = () => trH + 2; // 트랙 한 줄 높이(사이 띄움 포함, Alt+휠로 바뀜)
 const clipsOf = (kind: Kind): AnyClip[] => (kind === 'a' ? project.clips : project.vclips) || [];
 const tnameDefault = (key: string) => key === 'pic' ? '그림' : key === 'snd' ? '컷 사운드' : key === 'bgm' ? '음악' : key[0] === 'a' ? `사운드 ${+key.slice(1) + 1}` : `영상 ${+key.slice(1) + 1}`;
 const tname = (key: string) => project.tnames?.[key] || tnameDefault(key);
@@ -2509,7 +2531,7 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
       // 밀려났던 클립은 처음 자리로 돌린 뒤 다시 민다
       for (const [x, st] of orig) if (!moving.has(x)) x.start = st;
       const n = trackCount(kind);
-      const step = Math.round((e.clientY - sy) / ROW) * (kind === 'v' ? -1 : 1); // 영상 줄은 위가 큰 번호
+      const step = Math.round((e.clientY - sy) / ROW()) * (kind === 'v' ? -1 : 1); // 영상 줄은 위가 큰 번호
       const tr = Math.max(0, Math.min(n - 1, t0 + step));
       k.start = round3(s0 + delta);
       k.track = tr;

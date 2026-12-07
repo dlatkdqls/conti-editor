@@ -95,13 +95,13 @@ input[type="range"] { accent-color: var(--accent); }
 .tll { display: flex; align-items: center; gap: 3px; padding: 0 6px; box-sizing: border-box; overflow: hidden; white-space: nowrap; }
 .tll-ruler { height: 34px; }
 .tll-v { height: 64px; }
-.tll-a { height: 36px; border-top: 1px solid #ffffff10; }
+.tll-a { height: calc(var(--trh, 34px) + 2px); border-top: 1px solid #ffffff10; }
 .tll-a span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .tll-a .mini.off { background: #5a2a2a; }
 .tll-vol { height: 28px; }
 .tll-vol input { width: 60px; }
 .bgmname { max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#tlScroll { flex: 1; overflow-x: auto; overflow-y: hidden; touch-action: none; }
+#tlScroll { flex: 1; overflow-x: auto; overflow-y: hidden; touch-action: none; align-self: flex-start; } /* 트랙을 키워도 이름표 줄과 함께 늘어나게 */
 #tlInner { position: relative; min-width: 100%; padding-right: 60px; }
 #tlEndMk { position: absolute; top: 0; bottom: 0; right: 0; background: rgba(10,10,12,.62); border-left: 2px dashed #ff9f0a; pointer-events: none; z-index: 4; }
 #tlInMk { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: rgba(10,10,12,.62); border-right: 2px dashed #34c759; pointer-events: none; z-index: 4; }
@@ -112,7 +112,7 @@ input[type="range"] { accent-color: var(--accent); }
 #tlRuler .tk.big { top: 4px; background: #ffffff80; }
 #tlRuler .tn { position: absolute; top: 1px; font-size: 10px; color: var(--dim); padding-left: 3px; pointer-events: none; }
 #tlTrack { position: relative; height: 62px; margin-top: 14px; }
-.tltrack { position: relative; height: 34px; margin-top: 2px; background: #ffffff06; border-top: 1px solid #ffffff10; }
+.tltrack { position: relative; height: var(--trh, 34px); margin-top: 2px; background: #ffffff06; border-top: 1px solid #ffffff10; }
 .tltrack.muted { opacity: 0.35; }
 .tlb { position: absolute; top: 0; height: 62px; background: #2a2a2e; border: 1px solid var(--line); border-top: 3px solid #555; border-radius: 5px; overflow: hidden; box-sizing: border-box; cursor: pointer; }
 .tlb.on { border-color: var(--sel); }
@@ -127,7 +127,7 @@ input[type="range"] { accent-color: var(--accent); }
 .tlb .tri.out.fade { right: 0; background: linear-gradient(270deg, #000, transparent); }
 .tlb .tri.out.white { right: 0; background: linear-gradient(270deg, #fff, transparent); }
 .tlshot { position: absolute; top: -13px; height: 12px; border: 1px solid #e9783c; border-bottom: none; border-radius: 4px 4px 0 0; font-size: 9px; color: #e9783c; line-height: 10px; padding-left: 3px; box-sizing: border-box; white-space: nowrap; overflow: hidden; }
-.tlclip { position: absolute; top: 2px; height: 30px; border-radius: 4px; overflow: hidden; box-sizing: border-box; font-size: 10px; color: #fff; cursor: pointer; }
+.tlclip { position: absolute; top: 2px; height: calc(var(--trh, 34px) - 4px); border-radius: 4px; overflow: hidden; box-sizing: border-box; font-size: 10px; color: #fff; cursor: pointer; }
 .tlclip.snd { background: #1f5133; border: 1px solid #43a047; }
 .tlclip.fx { background: #4a2d5e; border: 1px solid #b388ff; cursor: grab; touch-action: none; }
 .tlclip.fx.sel { box-shadow: 0 0 0 2px #fff; }

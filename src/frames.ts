@@ -342,20 +342,30 @@ export async function drawWave(cv: HTMLCanvasElement, b: Blob, pxPerSec: number,
   const { peaks, dur } = await peaksOf(b);
   const sec = Math.min(dur, secMax);
   const W = Math.max(2, Math.min(16000, Math.round(sec * pxPerSec)));
-  const H = cv.clientHeight || 26;
+  // 높이는 화면 픽셀 밀도만큼 촘촘히 (트랙을 키우면 파형도 또렷하게)
+  // 아직 화면에 붙기 전이면 높이가 0이다: 한 프레임 기다린다
+  let ch = cv.clientHeight;
+  if (!ch) { await new Promise((r) => requestAnimationFrame(() => r(0))); ch = cv.clientHeight; }
+  const H = Math.round((ch || 26) * Math.min(3, window.devicePixelRatio || 1));
   cv.width = W;
   cv.height = H;
   cv.style.width = sec * pxPerSec + 'px';
   const g = cv.getContext('2d')!;
   g.clearRect(0, 0, W, H);
-  g.fillStyle = color;
   const mid = H / 2;
+  // 가운데 기준선
+  g.globalAlpha = 0.35;
+  g.fillStyle = color;
+  g.fillRect(0, Math.floor(mid), W, Math.max(1, Math.round(H / 120)));
+  g.globalAlpha = 1;
   const per = (sec * PPS) / W;
+  // 작은 소리도 보이게 살짝 끌어올린다 (0.7제곱)
+  const top = mid - Math.max(1, H * 0.04);
   for (let x = 0; x < W; x++) {
     let m = 0;
     const a = Math.floor(x * per), e = Math.max(a + 1, Math.floor((x + 1) * per));
     for (let i = a; i < e && i < peaks.length; i++) if (peaks[i] > m) m = peaks[i];
-    const h = Math.max(1, Math.min(1, m * 1.4) * mid);
+    const h = Math.max(1, Math.min(1, Math.pow(m, 0.7) * 1.15) * top);
     g.fillRect(x, mid - h, 1, h * 2);
   }
   return dur;
