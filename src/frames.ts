@@ -8,7 +8,8 @@ export const durOf = (c: Cut): number => (c.duration > 0 ? c.duration : 1);
 export function layoutCuts(cuts: Cut[]): { starts: number[]; total: number } {
   const starts: number[] = [];
   let acc = 0;
-  for (const c of cuts) { starts.push(acc); acc += durOf(c); }
+  // 빈칸(gap)은 그림 자유 배치를 켰을 때만 들어 있다
+  for (const c of cuts) { if (c.gap && c.gap > 0) acc += c.gap; starts.push(acc); acc += durOf(c); }
   return { starts, total: acc };
 }
 
@@ -45,7 +46,7 @@ export function transState(cuts: Cut[], i: number, tt: number): { prev: Cut | nu
   let prev: Cut | null = null, prevA = 0, over = '', overA = 0;
   if (c.tin && c.tin.d > 0 && tt < c.tin.d) {
     const k = clamp01(tt / c.tin.d);
-    if (c.tin.k === 'dissolve') { if (i > 0) { prev = cuts[i - 1]; prevA = 1 - k; } }
+    if (c.tin.k === 'dissolve') { if (i > 0 && !(c.gap && c.gap > 0)) { prev = cuts[i - 1]; prevA = 1 - k; } else { over = '#000'; overA = 1 - k; } }
     else { over = c.tin.k === 'white' ? '#fff' : '#000'; overA = 1 - k; }
   }
   if (c.tout && c.tout.d > 0 && tt > d - c.tout.d) {
@@ -124,8 +125,8 @@ export async function paintAt(g: CanvasRenderingContext2D, W: number, H: number,
   const c = cuts[i];
   const tt = t - starts[i];
   const d = durOf(c);
-  // 그림이 끝난 뒤(사운드·영상만 남은 곳)는 검정 바탕
-  if (tt > d + 1e-6) {
+  // 그림이 끝난 뒤·컷 사이 빈칸(사운드·영상만 남은 곳)은 검정 바탕
+  if (tt > d + 1e-6 || tt < -1e-6) {
     g.globalAlpha = 1;
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
@@ -209,7 +210,8 @@ export class AudioSync {
     const i = idxAt(starts, t);
     const c = cuts[i];
     // 컷 사운드
-    if (!playing || !on || p.mute?.snd || !c?.sound) { this.stopCut(); }
+    // 컷 소리는 컷 길이 안에서만 (뒤 빈칸·그림 뒤에서는 끈다)
+    if (!playing || !on || p.mute?.snd || !c?.sound || t < starts[i] || t >= starts[i] + durOf(c)) { this.stopCut(); }
     else if (this.aCut !== c || force) {
       this.stopCut();
       const a = new Audio(URL.createObjectURL(c.sound));
@@ -264,7 +266,7 @@ export class AudioSync {
     const items: [Blob, number, number][] = [];
     const i = idxAt(starts, t);
     const c = cuts[i];
-    if (c?.sound && !p.mute?.snd) items.push([c.sound, t - starts[i], 1]);
+    if (c?.sound && !p.mute?.snd && t >= starts[i] && t < starts[i] + durOf(c)) items.push([c.sound, t - starts[i], 1]);
     if (p.bgm && !p.mute?.bgm) items.push([p.bgm, t, p.bgmVol ?? 0.6]);
     for (const k of p.clips || []) if (t >= k.start && t < k.start + k.len && !p.mute?.tr?.[k.track]) items.push([k.blob, k.offset + t - k.start, k.vol ?? 1]);
     for (const k of p.vclips || []) if (k.audio && t >= k.start && t < k.start + k.len && !p.mute?.vtr?.[k.track]) items.push([k.blob, k.offset + t - k.start, k.vol ?? 1]);

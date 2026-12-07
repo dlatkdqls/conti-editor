@@ -73,7 +73,7 @@ export async function exportResolve(p: Project, o: ResolveOpts): Promise<File[]>
   };
 
   // 줄기(spine): 컷 그림. 붙는 클립은 그 시간에 있는 컷에 매단다
-  interface Item { at: number; len: number; head: string; kids: string[] }
+  interface Item { at: number; len: number; head: string; kids: string[]; tag?: string }
   const items: Item[] = [];
   for (let i = 0; i < cuts.length; i++) {
     const c = cuts[i];
@@ -81,6 +81,12 @@ export async function exportResolve(p: Project, o: ResolveOpts): Promise<File[]>
     o.progress(`Resolve용 컷 그림… ${i + 1}/${cuts.length}`);
     const cv = c.cam ? await camCrop(c, 0, o.bg) : await compositeCut(c, 0, o.bg);
     const a = await addAsset(await canvasToBlob(cv), `${name}_${safe(tag)}.png`, 'still');
+    // 자유 배치 빈칸은 줄기에 빈 자리(gap)로
+    if (c.gap && c.gap > 0) {
+      const g0 = i ? F(starts[i - 1]) + F(durOf(cuts[i - 1])) : 0;
+      const gl = F(starts[i]) - g0;
+      if (gl > 0) items.push({ at: g0 / fps, len: gl / fps, kids: [], tag: 'gap', head: `<gap name="Gap" offset="${g0 ? `${g0}/${fps}s` : '0s'}" duration="${gl}/${fps}s" start="0s">` });
+    }
     const note = [c.dialogue.trim() && `대사: ${c.dialogue.trim()}`, c.memo.trim() && `메모: ${c.memo.trim()}`].filter(Boolean).join(' / ');
     items.push({
       at: starts[i], len: durOf(c), kids: [],
@@ -156,7 +162,7 @@ export async function exportResolve(p: Project, o: ResolveOpts): Promise<File[]>
   }
   // 묶음은 모두 첫 컷(0초)에 매단다
   if (items.length && stories.length) items[0].kids.push(...stories);
-  const spine = items.map((x) => `        ${x.head}${x.kids.map((k) => `\n          ${k}`).join('')}\n        </video>`).join('\n');
+  const spine = items.map((x) => `        ${x.head}${x.kids.map((k) => `\n          ${k}`).join('')}\n        </${x.tag || 'video'}>`).join('\n');
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
 <fcpxml version="1.8">

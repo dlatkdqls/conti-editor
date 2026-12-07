@@ -49,7 +49,8 @@ input[type="range"] { accent-color: var(--accent); }
 /* 점 크기가 바뀌어도 옆 막대가 밀리지 않도록 자리를 고정한다 */
 .sizedot { display: inline-block; border-radius: 50%; background: #e53935; flex: none; }
 .dotbox { width: 28px; height: 28px; flex: none; display: flex; align-items: center; justify-content: center; }
-#sizeVal { width: 30px; flex: none; text-align: right; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+#sizeVal { width: 44px; flex: none; text-align: right; color: var(--fg, #ddd); font-size: 13px; font-variant-numeric: tabular-nums; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.15); border-radius: 4px; padding: 2px 3px; -moz-appearance: textfield; }
+#sizeVal::-webkit-inner-spin-button, #sizeVal::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 #swatches button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 50%; border: 2px solid #555; }
 #swatches button.on { border-color: #fff; box-shadow: 0 0 0 2px var(--sel); }
 #swatches button.mine { border-style: dashed; }
@@ -314,7 +315,7 @@ body.narrow #topbar .grow { flex: 1 0 0; }
 body.narrow .projname, body.narrow #topbar.compact .projname { width: 78px; }
 body.narrow #brushKind { max-width: 76px; }
 body.narrow .sizebox input { width: 64px; }
-body.narrow #sizeVal { display: none; }
+body.narrow #sizeVal { width: 38px; }
 body.narrow #swatches { gap: 2px; }
 body.narrow #swatches button { width: 24px; min-width: 24px; height: 24px; min-height: 24px; }
 body.narrow #topbar .sep { margin: 0; }

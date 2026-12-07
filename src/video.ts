@@ -41,6 +41,7 @@ function frameTable(cuts: Cut[], fps: number) {
   const shotStart: number[] = [], shotLen: number[] = [], shotPanels: number[] = [];
   let f = 0;
   cuts.forEach((c, i) => {
+    if (c.gap && c.gap > 0) f += Math.round(c.gap * fps); // 자유 배치 빈칸
     start.push(f);
     if (i > 0 && cuts[i - 1].no === c.no) { shotStart.push(shotStart[i - 1]); }
     else shotStart.push(f);
@@ -243,7 +244,8 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
   const cache = new ImgCache(o.bg, Math.round(Math.max(o.w, o.h) * 1.2), 4);
   let hold: VideoFrame | null = null, holdCut = -1;
   const pool = new VideoPool();
-  const picFrames = cuts.reduce((t, c) => t + Math.max(1, Math.round(durOf(c) * o.fps)), 0);
+  const gapF = (c: Cut) => (c.gap && c.gap > 0 ? Math.round(c.gap * o.fps) : 0);
+  const picFrames = cuts.reduce((t, c) => t + gapF(c) + Math.max(1, Math.round(durOf(c) * o.fps)), 0);
   // 전체 길이를 정했으면 딱 그만큼 (그림보다 짧으면 그림도 거기서 끊고, 길면 뒤를 채운다)
   const totalFrames = o.endSec && o.endSec > 0 ? Math.max(1, Math.round(o.endSec * o.fps)) : picFrames;
   let fi = 0;
@@ -282,8 +284,46 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
     } catch (e) { console.error(e); }
   }
 
+  /** 검정 화면(+영상 클립) cnt 프레임과 그만큼의 음악·사운드 클립 소리. 컷 사이 빈칸·그림 뒤 꼬리 */
+  const blank = async (cnt: number, t0: number, label: string) => {
+    for (let k = Math.max(0, inF - fi); k < cnt; k++) {
+      if (err) throw err;
+      await wait();
+      if (k % o.fps === 0) progress(`영상 만드는 중… ${label} ${Math.round((Math.max(0, fi + k - inF) / outFrames) * 100)}%`);
+      const t = t0 + (k + 0.5) / o.fps;
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, cv.width, cv.height);
+      if (o.vclips?.length) await paintAt(g, o.w, o.h, cuts, starts, t, cache, { vclips: o.vclips, pool, mode: 'exact', sound: false });
+      const f = new VideoFrame(cv, { timestamp: Math.round((fi + k - inF) * usPerFrame) });
+      venc.encode(f, { keyFrame: keyAt(fi + k) });
+      f.close();
+    }
+    if (aenc) {
+      const end = Math.round(((fi + cnt) / o.fps) * SR);
+      const CH = 4096;
+      for (let s = Math.max(aPos, inS); s < end; s += CH) {
+        if (err) throw err;
+        await wait();
+        const m = Math.min(CH, end - s);
+        const data = new Float32Array(m * 2);
+        if (bgmL && bgmR) for (let q = 0; q < m && s + q < bgmL.length; q++) { data[q] = bgmL[s + q]; data[m + q] = bgmR[s + q]; }
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: SR, numberOfFrames: m, numberOfChannels: 2, timestamp: Math.round(((s - inS) / SR) * 1e6), data });
+        aenc.encode(ad);
+        ad.close();
+      }
+      aPos = Math.max(aPos, end);
+    }
+    fi += cnt;
+  };
+
   for (let ci = 0; ci < cuts.length; ci++) {
     const c = cuts[ci];
+    // 앞 빈칸 (자유 배치)
+    const gn = Math.min(gapF(c), totalFrames - fi);
+    if (gn > 0) {
+      if (fi + gn <= inF) { fi += gn; aPos = Math.round((fi / o.fps) * SR); }
+      else await blank(gn, starts[ci] - gn / o.fps, '빈칸');
+    }
     const nFull = Math.max(1, Math.round(durOf(c) * o.fps));
     const n = Math.min(nFull, totalFrames - fi);
     if (n <= 0) break;
@@ -354,35 +394,7 @@ export async function exportVideo(cuts: Cut[], o: VideoOpts, progress: (msg: str
   // 그림 뒤 꼬리: 전체 길이까지 검정 화면 + 영상 클립, 소리는 음악·사운드 클립만
   if (totalFrames > fi) {
     const picEnd = starts.length ? starts[starts.length - 1] + durOf(cuts[cuts.length - 1]) : 0;
-    const tail = totalFrames - fi;
-    for (let k = Math.max(0, inF - fi); k < tail; k++) {
-      if (err) throw err;
-      await wait();
-      if (k % o.fps === 0) progress(`영상 만드는 중… 그림 뒤 ${Math.round((Math.max(0, fi + k - inF) / outFrames) * 100)}%`);
-      const t = picEnd + (k + 0.5) / o.fps;
-      g.fillStyle = '#000';
-      g.fillRect(0, 0, cv.width, cv.height);
-      if (o.vclips?.length) await paintAt(g, o.w, o.h, cuts, starts, t, cache, { vclips: o.vclips, pool, mode: 'exact', sound: false });
-      const f = new VideoFrame(cv, { timestamp: Math.round((fi + k - inF) * usPerFrame) });
-      venc.encode(f, { keyFrame: keyAt(fi + k) });
-      f.close();
-    }
-    if (aenc) {
-      const end = Math.round((totalFrames / o.fps) * SR);
-      const CH = 4096;
-      for (let s = Math.max(aPos, inS); s < end; s += CH) {
-        if (err) throw err;
-        await wait();
-        const m = Math.min(CH, end - s);
-        const data = new Float32Array(m * 2);
-        if (bgmL && bgmR) for (let q = 0; q < m && s + q < bgmL.length; q++) { data[q] = bgmL[s + q]; data[m + q] = bgmR[s + q]; }
-        const ad = new AudioData({ format: 'f32-planar', sampleRate: SR, numberOfFrames: m, numberOfChannels: 2, timestamp: Math.round(((s - inS) / SR) * 1e6), data });
-        aenc.encode(ad);
-        ad.close();
-      }
-      aPos = end;
-    }
-    fi = totalFrames;
+    await blank(totalFrames - fi, picEnd, '그림 뒤');
   }
   hold?.close();
   pool.dispose();

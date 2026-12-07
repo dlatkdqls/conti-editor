@@ -91,8 +91,8 @@ const current = (): Cut | null => project.cuts.find((c) => c.id === project.curr
 /* ================= 저장 안 한 변경 확인 ================= */
 /** 프로젝트 내용을 짧게 요약한 서명. 파일로 저장·열기 직후의 서명과 다르면 "저장 안 한 변경"이 있다 */
 function projectSig(p: Project): string {
-  return JSON.stringify([p.name, p.fps, p.bgm?.size ?? 0, p.bgmVol, p.mute, p.atracks, p.vtracks, p.tnames, (p.clips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.vol]), (p.vclips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.x, k.y, k.w, k.opacity, k.audio]), p.cuts.map((c) => [
-    c.id, c.no, c.memo, c.dialogue, c.duration, c.modified, c.persp, c.cam, c.tin, c.tout, c.status, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.sound?.size ?? 0, c.baseVisible,
+  return JSON.stringify([p.name, p.fps, !!p.freePic, p.bgm?.size ?? 0, p.bgmVol, p.mute, p.atracks, p.vtracks, p.tnames, (p.clips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.vol]), (p.vclips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.x, k.y, k.w, k.opacity, k.audio]), p.cuts.map((c) => [
+    c.id, c.no, c.memo, c.dialogue, c.duration, c.gap || 0, c.gapOff || 0, c.modified, c.persp, c.cam, c.tin, c.tout, c.status, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.sound?.size ?? 0, c.baseVisible,
     c.layers.map((l) => [l.id, l.visible, l.opacity, l.kind === 'draw' ? [l.blob?.size ?? 0, l.rev !== l.savedRev]
       : l.kind === 'image' ? [l.x, l.y, l.w, l.h, l.rot] : l.items]),
   ])]);
@@ -126,8 +126,8 @@ async function confirmLeave(): Promise<boolean> {
 }
 
 /* ================= 컷 단위 되돌리기 (추가·삭제·순서·시간·사운드·상태·카메라·음악) ================= */
-interface CutMeta { takes?: Take[]; take?: string; takeOk?: boolean; no: string; duration: number; sound: Blob | null; soundName: string; status: CutStatus; cam: Cam | null; modified: boolean; tin: Trans | null; tout: Trans | null }
-interface PSnap { tnames: Record<string, string>; mute: string; texts?: Map<Cut, { d: string; m: string }>; cuts: Cut[]; meta: Map<Cut, CutMeta>; cur: string; bgm: Blob | null; bgmName: string; bgmVol: number; clips: AudioClip[]; atracks: number; vclips: VideoClip[]; vtracks: number }
+interface CutMeta { takes?: Take[]; take?: string; takeOk?: boolean; no: string; duration: number; gap?: number; gapOff?: number; sound: Blob | null; soundName: string; status: CutStatus; cam: Cam | null; modified: boolean; tin: Trans | null; tout: Trans | null }
+interface PSnap { tnames: Record<string, string>; mute: string; texts?: Map<Cut, { d: string; m: string }>; cuts: Cut[]; meta: Map<Cut, CutMeta>; cur: string; bgm: Blob | null; bgmName: string; bgmVol: number; clips: AudioClip[]; atracks: number; vclips: VideoClip[]; vtracks: number; freePic: boolean }
 type PEntry = { at: number; label: string; before: PSnap; after: PSnap };
 let pUndo: PEntry[] = [];
 let pRedo: PEntry[] = [];
@@ -135,8 +135,8 @@ const cloneCam = (c: Cam | null): Cam | null => (c ? JSON.parse(JSON.stringify(c
 /** texts = 대사·메모도 함께 (대본 채우기처럼 한꺼번에 바꿀 때만) */
 function psnap(texts = false): PSnap {
   const meta = new Map<Cut, CutMeta>();
-  for (const c of project.cuts) meta.set(c, { takes: c.takes?.slice(), take: c.take, takeOk: c.takeOk, no: c.no, duration: c.duration, sound: c.sound, soundName: c.soundName, status: c.status, cam: cloneCam(c.cam), modified: c.modified, tin: c.tin ? { ...c.tin } : null, tout: c.tout ? { ...c.tout } : null });
-  return { tnames: { ...(project.tnames || {}) }, mute: JSON.stringify(project.mute || {}), texts: texts ? new Map(project.cuts.map((c) => [c, { d: c.dialogue, m: c.memo }])) : undefined, cuts: project.cuts.slice(), meta, cur: project.currentCutId, bgm: project.bgm, bgmName: project.bgmName, bgmVol: project.bgmVol, clips: (project.clips || []).map((k) => ({ ...k })), atracks: project.atracks || 2, vclips: (project.vclips || []).map((k) => ({ ...k })), vtracks: project.vtracks || 1 };
+  for (const c of project.cuts) meta.set(c, { takes: c.takes?.slice(), take: c.take, takeOk: c.takeOk, no: c.no, duration: c.duration, gap: c.gap, gapOff: c.gapOff, sound: c.sound, soundName: c.soundName, status: c.status, cam: cloneCam(c.cam), modified: c.modified, tin: c.tin ? { ...c.tin } : null, tout: c.tout ? { ...c.tout } : null });
+  return { tnames: { ...(project.tnames || {}) }, mute: JSON.stringify(project.mute || {}), texts: texts ? new Map(project.cuts.map((c) => [c, { d: c.dialogue, m: c.memo }])) : undefined, cuts: project.cuts.slice(), meta, cur: project.currentCutId, bgm: project.bgm, bgmName: project.bgmName, bgmVol: project.bgmVol, clips: (project.clips || []).map((k) => ({ ...k })), atracks: project.atracks || 2, vclips: (project.vclips || []).map((k) => ({ ...k })), vtracks: project.vtracks || 1, freePic: !!project.freePic };
 }
 function precord(before: PSnap, label: string) {
   pUndo.push({ at: Date.now(), label, before, after: psnap(!!before.texts) });
@@ -152,10 +152,12 @@ async function prestore(s: PSnap) {
   project.tnames = { ...s.tnames };
   project.mute = JSON.parse(s.mute);
   if (s.texts) for (const [c, t] of s.texts) { c.dialogue = t.d; c.memo = t.m; }
+  for (const [c, m] of s.meta) { if (!m.gap) delete c.gap; if (!m.gapOff) delete c.gapOff; }
   for (const [c, m] of s.meta) Object.assign(c, { ...m, cam: cloneCam(m.cam), tin: m.tin ? { ...m.tin } : null, tout: m.tout ? { ...m.tout } : null });
   project.bgm = s.bgm; project.bgmName = s.bgmName; project.bgmVol = s.bgmVol;
   project.clips = s.clips.map((k) => ({ ...k })); project.atracks = s.atracks;
   project.vclips = s.vclips.map((k) => ({ ...k })); project.vtracks = s.vtracks;
+  project.freePic = s.freePic; syncFreeBtn();
   audioKey = '';
   stopPreview();
   renderCuts();
@@ -1308,9 +1310,25 @@ sizeIn.addEventListener('input', () => {
   updateSizeDot();
   localStorage.setItem('sizes', JSON.stringify({ ...editor.sizes, text: editor.textSize }));
 });
+// 크기 숫자 입력: 범위 안으로 맞춰 막대와 같게 적용
+{
+  const sv = $<HTMLInputElement>('sizeVal');
+  const apply = () => {
+    const v = Math.round(+sv.value);
+    if (!isFinite(v) || sv.value === '') return;
+    sizeIn.value = String(Math.max(+sizeIn.min, Math.min(+sizeIn.max, v)));
+    sizeIn.dispatchEvent(new Event('input'));
+  };
+  sv.addEventListener('input', apply);
+  sv.addEventListener('change', () => { apply(); sv.value = sizeIn.value; });
+  sv.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { sv.value = sizeIn.value; sv.blur(); } });
+  sv.addEventListener('focus', () => sv.select());
+}
 function updateSizeDot() {
   const v = +sizeIn.value;
-  $('sizeVal').textContent = String(v);
+  const sv = $<HTMLInputElement>('sizeVal');
+  if (document.activeElement !== sv) sv.value = String(v);
+  sv.min = sizeIn.min; sv.max = sizeIn.max;
   const dot = $('sizeDot');
   const d = Math.max(4, Math.min(26, v / 2));
   dot.style.width = dot.style.height = d + 'px';
@@ -1697,11 +1715,13 @@ function renderTimeline() {
 /** 위치·폭·글자만 다시 맞춘다 (끌기 중에도 가볍게) */
 function layoutTimeline() {
   syncTakes();
+  syncFreeBtn();
   if (tl.hidden) return;
   const fps = fpsOf();
   let x = 0;
   const start = new Map<Cut, number>();
   for (const { c, el } of tlBlocks) {
+    if (c.gap && c.gap > 0) x += c.gap * tlPx; // 자유 배치 빈칸
     start.set(c, x);
     const w = durOf(c) * tlPx;
     el.style.left = x + 'px';
@@ -1744,7 +1764,8 @@ function layoutTimeline() {
   }
   for (const s of tlShots) {
     const a = start.get(s.cuts[0]) ?? 0;
-    const w = s.cuts.reduce((t, c) => t + durOf(c), 0) * tlPx;
+    const last = s.cuts[s.cuts.length - 1];
+    const w = (start.get(last) ?? a) + durOf(last) * tlPx - a;
     s.el.style.left = a + 'px';
     s.el.style.width = Math.max(4, w - 2) + 'px';
   }
@@ -1957,6 +1978,8 @@ function setupBlockDrag(el: HTMLElement, moving: () => Cut[]) {
   let pan: ((ev: PointerEvent) => void) | null = null;
   let take: Cut[] = [];
   let gap: HTMLElement | null = null;
+  // 자유 배치 끌기: 순서는 그대로, 앞 빈칸(과 뒤 밀기 끔이면 다음 빈칸)만 바꾼다
+  let free: { b: PSnap; own: Own[] | null; selK: AnyClip[]; g0: number; gn: number; next: Cut | null; s0: number; k0: number[]; pts: number[] } | null = null;
   const track = $('tlTrack');
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('.edge,.kmk,.cmk')) return;
@@ -1983,13 +2006,32 @@ function setupBlockDrag(el: HTMLElement, moving: () => Cut[]) {
       const sel = project.cuts.filter((c) => msel.has('c:' + c.id));
       const set = new Set(base.some((c) => msel.has('c:' + c.id)) ? [...sel, ...base] : base);
       take = project.cuts.filter((c) => set.has(c));
+      if (project.freePic) {
+        // 이어진 컷 묶음만 시간 이동 (떨어진 묶음이면 이 블록 것만)
+        const i0 = project.cuts.indexOf(take[0]);
+        if (project.cuts.indexOf(take[take.length - 1]) - i0 !== take.length - 1) take = project.cuts.filter((c) => base.includes(c));
+        const a = project.cuts.indexOf(take[0]), z = project.cuts.indexOf(take[take.length - 1]);
+        const next = project.cuts[z + 1] || null;
+        const selK = selectedClips();
+        const { starts } = layoutCuts(project.cuts);
+        const own = capOwners(new Set(selK));
+        // 자석으로 붙을 곳: 움직이지 않는 컷 경계·클립 끝·재생 막대 (뒤 밀기 켬이면 뒤 컷도 함께 움직이니 앞쪽만)
+        const still = project.cuts.filter((c, i) => i < a || (!rippleOn && i > z));
+        const moved = new Set(project.cuts.filter((c, i) => i >= a && (rippleOn || i <= z)));
+        const pts = [tlp.t, ...still.flatMap((c) => { const s = starts[project.cuts.indexOf(c)]; return [s, s + durOf(c)]; }),
+          ...allClips().filter((k) => !selK.includes(k) && !own?.some((o) => o.k === k && o.c && moved.has(o.c))).flatMap((k) => [k.start, k.start + k.len])];
+        free = { b: psnap(), own, selK, g0: take[0].gap || 0, gn: next?.gap || 0, next, s0: starts[a], k0: selK.map((k) => k.start), pts };
+      }
       for (const t of tlBlocks) if (set.has(t.c)) t.el.classList.add('dragging');
       el.classList.add('dragging');
-      gap = document.createElement('div');
-      gap.className = 'tlins';
-      track.appendChild(gap);
+      if (!free) {
+        gap = document.createElement('div');
+        gap.className = 'tlins';
+        track.appendChild(gap);
+      }
     }
     const dx = e.clientX - sx;
+    if (free) { freeMove(dx); return; }
     const rest = tlBlocks.filter((t) => !take.includes(t.c));
     const W = take.reduce((a, c) => a + durOf(c) * tlPx, 0);
     const pos: number[] = [];
@@ -2021,6 +2063,19 @@ function setupBlockDrag(el: HTMLElement, moving: () => Cut[]) {
     if (!drag) return;
     el.dataset.dragged = '1';
     setTimeout(() => delete el.dataset.dragged, 400);
+    if (free) {
+      const f = free;
+      free = null;
+      if ((take[0].gap || 0) === f.g0 && (f.next?.gap || 0) === f.gn) { layoutTimeline(); return; }
+      precord(f.b, '컷 시간 이동');
+      renderCuts();
+      audioKey = '';
+      renderTimeline();
+      scheduleSave();
+      const g = take[0].gap || 0;
+      toast(`↔ ${take[0].tag || take[0].no}${take.length > 1 ? ` 외 ${take.length - 1}개` : ''} · 앞 빈칸 ${Math.round(g * fpsOf())}f`, 1500);
+      return;
+    }
     const rest = project.cuts.filter((c) => !take.includes(c));
     const order = [...rest.slice(0, ins), ...take, ...rest.slice(ins)];
     if (ins < 0 || order.every((c, i) => c === project.cuts[i])) { layoutTimeline(); return; }
@@ -2042,9 +2097,52 @@ function setupBlockDrag(el: HTMLElement, moving: () => Cut[]) {
     scheduleSave();
     toast(`↔ ${take[0].tag || take[0].no}${take.length > 1 ? ` 외 ${take.length - 1}개` : ''} 자리를 옮겼습니다${autoNum ? ' · 번호 정리' : ''}`, 1800);
   };
+  /** 자유 배치: 끈 거리만큼 앞 빈칸을 늘리고 줄인다 (겹치지 않게, 프레임 단위, 자석) */
+  function freeMove(dx: number) {
+    const f = free!;
+    const fps = fpsOf();
+    const len = take.reduce((t, c) => t + durOf(c), 0);
+    let dt = dx / tlPx;
+    if (magnetOn) {
+      // 묶음 앞·뒤 끝이 붙을 곳 가까이면 붙인다
+      let best = 8 / tlPx, add = 0;
+      for (const q of f.pts) for (const edge of [f.s0, f.s0 + len]) { const d = q - (edge + dt); if (Math.abs(d) < best) { best = Math.abs(d); add = d; } }
+      dt += add;
+    }
+    dt = Math.round(dt * fps) / fps;
+    let lo = -f.g0, hi = Infinity;
+    if (!rippleOn && f.next) hi = f.gn;
+    dt = Math.max(lo, Math.min(hi, dt));
+    take[0].gap = round3(f.g0 + dt);
+    if (!take[0].gap) delete take[0].gap;
+    if (!rippleOn && f.next) { f.next.gap = round3(f.gn - dt); if (!f.next.gap) delete f.next.gap; }
+    relayClips(f.own);
+    f.selK.forEach((k, j) => { k.start = Math.max(0, round3(f.k0[j] + dt)); });
+    layoutTimeline();
+  }
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
 }
+/* ===== 그림 자유 배치 켜고 끄기 ===== */
+function syncFreeBtn() { $('tlFree').classList.toggle('on', !!project.freePic); }
+$('tlFree').addEventListener('click', () => {
+  const b = psnap();
+  const own = capOwners();
+  const on = !project.freePic;
+  let n = 0;
+  for (const c of project.cuts) {
+    if (on) { if (c.gapOff) { c.gap = c.gapOff; n++; } delete c.gapOff; }
+    else { if (c.gap) { c.gapOff = c.gap; n++; } delete c.gap; }
+  }
+  if (on) project.freePic = true; else delete project.freePic;
+  relayClips(own);
+  precord(b, on ? '자유 배치 켬' : '자유 배치 끔');
+  stopPreview();
+  audioKey = '';
+  renderTimeline();
+  scheduleSave();
+  toast(on ? `↔ 자유 배치 켬: 컷 블록을 끌면 시간이 옮겨지고 사이에 빈칸이 생깁니다${n ? ` (빈칸 ${n}곳 되살림)` : ''} · 순서 바꾸기는 끄고` : `자유 배치 끔: 컷이 다시 이어 붙습니다${n ? ` (빈칸 ${n}곳은 기억해 둠)` : ''}`, 2600);
+});
 function setupEdge(edge: HTMLElement, c: Cut) {
   let sx = 0, d0 = 0, c0 = 0, before: PSnap | null = null, own: Own[] | null = null;
   edge.addEventListener('pointerdown', (e) => {
@@ -2925,7 +3023,7 @@ async function tlDraw() {
     const vclips = (project.vclips || []).filter((k) => !project.mute?.vtr?.[k.track]);
     const i = await paintAt(tlCv.getContext('2d')!, W, H, project.cuts, starts, tlp.t, tlp.cache,
       vclips.length ? { vclips, pool: tlp.pool, mode: tlp.playing ? 'play' : 'exact', sound: true } : undefined);
-    const c = tlp.t < cutsEnd() ? project.cuts[i] : undefined;
+    const c = tlp.t < starts[i] + durOf(project.cuts[i] || ({} as Cut)) && tlp.t >= (starts[i] ?? 0) ? project.cuts[i] : undefined;
     const sub = $('tlPrevSub');
     sub.textContent = c?.dialogue.trim() || '';
     sub.hidden = !sub.textContent;
@@ -3111,7 +3209,7 @@ function scrubSnd(len?: number) {
 /** 재생 막대가 붙을 자리: 컷 경계, 영상·사운드 클립 시작·끝, 인·아웃, 처음 */
 function headEdges(): number[] {
   const { starts, total } = layoutCuts(project.cuts);
-  const out = [0, total, ...starts];
+  const out = [0, total, ...starts, ...starts.map((s, i) => s + durOf(project.cuts[i]))];
   for (const k of [...(project.clips || []), ...(project.vclips || [])]) out.push(k.start, k.start + k.len);
   if ((project.inPoint || 0) > 0) out.push(project.inPoint!);
   if ((project.duration || 0) > 0) out.push(project.duration!);

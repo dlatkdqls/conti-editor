@@ -116,6 +116,10 @@ export interface Cut {
   persp: Persp | null; // 이 컷의 투시 소실점 (컷마다 따로 기억)
   dialogue: string;
   duration: number;
+  /** 앞 컷 끝(첫 컷은 0초)과 이 컷 사이 빈칸(초). 그림 자유 배치를 켰을 때만. 빈칸은 검은 화면 */
+  gap?: number;
+  /** 자유 배치를 끈 동안 보관해 둔 빈칸 (다시 켜면 되살린다) */
+  gapOff?: number;
   modified: boolean;
   cam: Cam | null; // 카메라 움직임 (시작 프레임 → 끝 프레임)
   tin: Trans | null; // 들어올 때 전환 (페이드 인·디졸브 등)
@@ -273,6 +277,8 @@ export interface Project {
   duration?: number;
   /** 인(시작점, 초). 재생·영상 내보내기는 인~아웃(duration) 구간만. 0·없음 = 처음부터 */
   inPoint?: number;
+  /** 그림 자유 배치: 컷 사이에 빈칸을 둘 수 있다 (끄면 이어 붙고, 빈칸은 gapOff에 보관) */
+  freePic?: boolean;
 }
 
 /** 영상 클립: 화면 안 위치는 가운데(x,y)와 폭(w) 비율(0~1), 높이는 영상 비율대로 */

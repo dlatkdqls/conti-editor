@@ -66,7 +66,7 @@ export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     sound: ref(c.id + '.snd', c.sound), soundName: c.soundName,
     thumb: ref(c.id + '.thumb', c.thumb),
     baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
-    memo: c.memo, dialogue: c.dialogue, duration: c.duration, modified: c.modified, persp: c.persp || null,
+    memo: c.memo, dialogue: c.dialogue, duration: c.duration, ...(c.gap ? { gap: c.gap } : {}), ...(c.gapOff ? { gapOff: c.gapOff } : {}), modified: c.modified, persp: c.persp || null,
     cam: c.cam || null, tin: c.tin || null, tout: c.tout || null, status: c.status || '', retakes: c.retakes || [],
     takes: (c.takes || []).map((t) => { tkKey.set(t.blob, 'take.' + t.id); return { ...t, blob: ref('take.' + t.id, t.blob) }; }), take: c.take || '', takeOk: !!c.takeOk, reroll: !!c.reroll,
     layers: c.layers.map((l) =>
@@ -82,7 +82,7 @@ export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
       format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, fps: p.fps, currentCutId: p.currentCutId,
       bgm: ref('project.bgm', p.bgm), bgmName: p.bgmName, bgmVol: p.bgmVol, mute: p.mute, atracks: p.atracks,
       clips: (p.clips || []).map((k) => ({ id: k.id, blob: ref('clip.' + k.id, k.blob), name: k.name, start: k.start, track: k.track, offset: k.offset, len: k.len, vol: k.vol, ...(k.fromCut ? { fromCut: true } : {}) })),
-      vtracks: p.vtracks, tnames: p.tnames || {}, duration: p.duration || 0, inPoint: p.inPoint || 0,
+      vtracks: p.vtracks, tnames: p.tnames || {}, duration: p.duration || 0, inPoint: p.inPoint || 0, ...(p.freePic ? { freePic: true } : {}),
       chars: (p.chars || []).map((x) => ({ id: x.id, name: x.name, blob: ref('char.' + x.id, x.blob) })),
       vclips: (p.vclips || []).map((k) => ({ ...k, blob: ref(tkKey.get(k.blob) || 'vclip.' + k.id, k.blob) })),
       cuts,
@@ -114,7 +114,7 @@ export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Pro
       thumb, thumbUrl: thumb ? URL.createObjectURL(thumb) : '',
       baseVisible: c.baseVisible !== false,
       layers, activeLayerId: c.activeLayerId || layers[0]?.id || '',
-      memo: c.memo || '', dialogue: c.dialogue || '', duration: c.duration ?? 3, modified: !!c.modified,
+      memo: c.memo || '', dialogue: c.dialogue || '', duration: c.duration ?? 3, ...(+c.gap > 0 ? { gap: +c.gap } : {}), ...(+c.gapOff > 0 ? { gapOff: +c.gapOff } : {}), modified: !!c.modified,
       persp: c.persp && Array.isArray(c.persp.vps) ? c.persp : null,
       cam: c.cam && c.cam.a && c.cam.b ? c.cam : null,
       tin: c.tin && c.tin.k ? c.tin : null,
@@ -137,6 +137,7 @@ export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Pro
     tnames: j.tnames && typeof j.tnames === 'object' ? j.tnames : {},
     duration: Math.max(0, +j.duration || 0),
     inPoint: Math.max(0, +j.inPoint || 0),
+    freePic: !!j.freePic,
     chars: (Array.isArray(j.chars) ? j.chars : []).map((x: any) => ({ ...x, blob: x.blob ? getBlob(x.blob) : null })).filter((x: any) => x.blob),
   };
   relabel(p);
