@@ -2509,11 +2509,22 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
   let wasSel = false;
   // 손가락: 꾹 누르면 끌기, 밀면 화면 밀기, 톡 누르면 고르기
   let fdown: PointerEvent | null = null, fpan: ((ev: PointerEvent) => void) | null = null, fpanning = false, flp = 0;
+  // 끄는 동안은 창 전체에서 받는다: 트랙이 바뀌면 클립 요소를 다른 줄로 옮겨 붙이는데, 그때 요소의 포인터 붙잡기가 풀린다
+  let pid = -1;
+  const listen = (on: boolean) => {
+    const f = on ? window.addEventListener : window.removeEventListener;
+    f('pointermove', onMove);
+    f('pointerup', up);
+    f('pointercancel', up);
+  };
   d.addEventListener('pointerdown', (e) => {
     if ((e.target as HTMLElement).classList.contains('x')) return;
     e.preventDefault();
     e.stopPropagation();
     try { d.setPointerCapture(e.pointerId); } catch { /* 무시 */ }
+    if (pid !== -1) listen(false);
+    pid = e.pointerId;
+    listen(true);
     if (e.pointerType === 'touch') {
       fdown = e; fpanning = false; fpan = tlPanStart(e);
       flp = window.setTimeout(() => { if (fdown && !fpanning) { const e0 = fdown; fdown = null; d.classList.add('armed'); navigator.vibrate?.(15); begin(e0); } }, LONG_MS);
@@ -2540,7 +2551,8 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
     group = mode === 'move' ? selectedClips().filter((x) => x !== k).map((x) => ({ x, kind: kindOf(x), s: x.start, t: x.track })) : [];
     orig = new Map(allClips().map((x) => [x, x.start]));
   }
-  d.addEventListener('pointermove', (e) => {
+  function onMove(e: PointerEvent) {
+    if (e.pointerId !== pid) return;
     if (fdown) {
       if (!fpanning && Math.hypot(e.clientX - fdown.clientX, e.clientY - fdown.clientY) > 8) { fpanning = true; clearTimeout(flp); }
       if (fpanning) fpan?.(e);
@@ -2593,8 +2605,11 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
       if (cv) cv.style.left = -k.offset * tlPx + 'px';
     }
     if (tlp.shown) tlDraw();
-  });
-  const up = () => {
+  }
+  function up(e: PointerEvent) {
+    if (e.pointerId !== pid) return;
+    listen(false);
+    pid = -1;
     d.classList.remove('armed');
     if (fdown) {
       // 손가락으로 톡 = 고르기만
@@ -2616,9 +2631,7 @@ function setupClipDrag(d: HTMLElement, k: AnyClip, kind: Kind, rows: HTMLElement
     audioKey = '';
     layoutTimeline();
     if (tlp.playing) tlp.audio.sync(project, project.cuts, layoutCuts(project.cuts).starts, tlp.t, true, true);
-  };
-  d.addEventListener('pointerup', up);
-  d.addEventListener('pointercancel', up);
+  }
 }
 /* ---- 선택한 영상 클립: 위치·크기·투명도·소리 ---- */
 function renderVcPanel() {
