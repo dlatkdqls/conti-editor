@@ -94,7 +94,7 @@ function projectSig(p: Project): string {
   return JSON.stringify([p.name, p.fps, !!p.freePic, p.bgm?.size ?? 0, p.bgmVol, p.mute, p.atracks, p.vtracks, p.tnames, (p.clips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.vol]), (p.vclips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.x, k.y, k.w, k.opacity, k.audio]), p.cuts.map((c) => [
     c.id, c.no, c.memo, c.dialogue, c.duration, c.gap || 0, c.gapOff || 0, c.modified, c.persp, c.cam, c.tin, c.tout, c.status, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.sound?.size ?? 0, c.baseVisible,
     c.layers.map((l) => [l.id, l.visible, l.opacity, l.kind === 'draw' ? [l.blob?.size ?? 0, l.rev !== l.savedRev]
-      : l.kind === 'image' ? [l.x, l.y, l.w, l.h, l.rot] : l.items]),
+      : l.kind === 'image' ? [l.x, l.y, l.w, l.h, l.rot, l.con || 0] : l.items]),
   ])]);
 }
 async function markSaved() {
@@ -562,7 +562,69 @@ function keyLayer(): ImageLayer | null {
   const a = editor.activeLayer();
   return a && a.kind === 'image' ? a : null;
 }
+/* ================= 🔗 맞추기 (컨스트레인) ================= */
+/** ① 기준 = 바로 앞에 고른 오브젝트, ② 맞출 것 = 지금 고른 오브젝트 */
+function conPair(): { a: ImageLayer | null; b: ImageLayer | null } {
+  const c = current();
+  const b = editor.selImg && c?.layers.includes(editor.selImg) ? editor.selImg : null;
+  // 이미 b를 따라가는 것은 기준 후보가 아니다 (기준을 다시 고른 경우)
+  const a = editor.prevImg && c?.layers.includes(editor.prevImg) && editor.prevImg !== b && editor.prevImg.con?.src !== b?.id ? editor.prevImg : null;
+  return { a, b };
+}
+function renderConBox() {
+  const c = current();
+  const { a, b } = conPair();
+  const src = b?.con && c ? c.layers.find((x) => x.id === b.con!.src) : undefined;
+  const esc = (t: string) => t.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]!));
+  $('conPair').innerHTML = `<span style="color:#e9783c">① 기준</span>: ${a ? esc(a.name) : '<span class="dim">먼저 고른 오브젝트 없음</span>'}<br><span style="color:#4b8cf5">② 맞출 것</span>: ${b ? esc(b.name) : '<span class="dim">고른 오브젝트 없음</span>'}`
+    + (b?.con ? `<br><span style="color:#2e9e5b">🔗 지금 ${src ? esc(src.name) : '(없어진 오브젝트)'}을(를) 따라가는 중 · ${[b.con.p && '위치', b.con.r && '회전', b.con.s && '크기'].filter(Boolean).join('·')}${b.con.off ? ' · 간격 유지' : ''}</span>` : '');
+  const fol = b && c ? c.layers.filter((x) => x.kind === 'image' && x.con?.src === b.id) : [];
+  if (fol.length) $('conPair').innerHTML += `<br><span style="color:#2e9e5b">🔗 이 오브젝트를 따라가는 것: ${fol.map((x) => esc(x.name)).join(', ')}</span>`;
+  $('conInfo').textContent = b?.con || fol.length ? '🔗 연결됨' : '';
+  ($('conOnce') as HTMLButtonElement).disabled = ($('conLink') as HTMLButtonElement).disabled = !(a && b);
+  ($('conSwap') as HTMLButtonElement).disabled = !(a && b);
+  ($('conCut') as HTMLButtonElement).disabled = !b?.con;
+}
+const conOpts = () => ({ p: $<HTMLInputElement>('conP').checked, r: $<HTMLInputElement>('conR').checked, s: $<HTMLInputElement>('conS').checked, off: $<HTMLInputElement>('conOff').checked });
+for (const [id, link] of [['conOnce', false], ['conLink', true]] as const) {
+  $(id).addEventListener('click', () => {
+    const { a, b } = conPair();
+    if (!a || !b) { toast('기준 오브젝트를 먼저 누르고, 맞출 오브젝트를 다음에 누르세요'); return; }
+    const err = editor.conMatch(a, b, conOpts(), link);
+    if (err) { toast(err, 3500); return; }
+    renderLayers();
+    renderKeyBox();
+    scheduleSave();
+    toast(link ? `🔗 ${b.name} → ${a.name} 따라가기` : `⤵ ${b.name}을(를) ${a.name}에 맞췄습니다`, 2200);
+  });
+}
+$('conSwap').addEventListener('click', () => {
+  const { a, b } = conPair();
+  if (!a || !b) return;
+  editor.selImg = a; // 앞에 고른 것이 b가 된다
+  const c = current();
+  if (c) c.activeLayerId = a.id;
+  editor.render();
+  renderLayers();
+  renderKeyBox();
+});
+$('conCut').addEventListener('click', () => {
+  const { b } = conPair();
+  if (!b?.con) return;
+  editor.conUnlink(b);
+  renderKeyBox();
+  scheduleSave();
+  toast('✂ 따라가기를 풀었습니다 (지금 자리에 둠)', 2000);
+});
+{
+  const box = $('conBox');
+  const sync = () => { editor.conHint = !box.classList.contains('folded'); editor.render(); };
+  new MutationObserver(sync).observe(box, { attributes: true, attributeFilter: ['class'] });
+  setTimeout(sync, 0);
+}
+
 function renderKeyBox() {
+  renderConBox();
   const c = current();
   const l = keyLayer();
   const fps = fpsOf();
@@ -5017,7 +5079,7 @@ $('mnBkDir').addEventListener('click', async () => {
   const boxes = [...document.querySelectorAll<HTMLElement>('#side .fold')];
   const saved: Record<string, boolean> = JSON.parse(localStorage.getItem('ui.fold') || '{}');
   // 처음에는 자주 쓰는 것만 펼친다
-  const def: Record<string, boolean> = { cut: false, text: false, layer: false, snd: true, cam: true, tr: true, key: true, input: true };
+  const def: Record<string, boolean> = { cut: false, text: false, layer: false, snd: true, cam: true, tr: true, key: true, con: true, input: true };
   const set = (b: HTMLElement, closed: boolean) => {
     b.classList.toggle('folded', closed);
     saved[b.dataset.fold!] = closed;

@@ -1,5 +1,5 @@
 // 컷 합성(원본 + 레이어 + 글자)과 글자 그리기
-import { camAt, camMoveShort, poseAt, transText, type Cut, type ImageLayer, type TextItem } from './model';
+import { camAt, camMoveShort, conPose, transText, type Cut, type ImageLayer, type TextItem } from './model';
 
 export const FONT = '"Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif';
 
@@ -90,8 +90,8 @@ export async function drawCut(ctx: CanvasRenderingContext2D, cut: Cut, bg: Bg = 
       if (l.canvas) ctx.drawImage(l.canvas, 0, 0);
       else if (l.blob) ctx.drawImage(await bitmap(l.blob), 0, 0);
     } else if (l.kind === 'image') {
-      if (time !== undefined && l.keys?.length) {
-        const p = poseAt(l, time);
+      if (l.con || (time !== undefined && l.keys?.length)) {
+        const p = conPose(cut, l, time);
         ctx.globalAlpha = Math.max(0, Math.min(1, p.op));
         drawImageLayer(ctx, { ...l, ...p }, await bitmap(l.blob));
       } else drawImageLayer(ctx, l, await bitmap(l.blob));

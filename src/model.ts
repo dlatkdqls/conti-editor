@@ -45,7 +45,17 @@ export interface ImageLayer extends LayerBase {
   noteR?: number;
   keys?: ObjKey[]; // 움직임 키 (컷 안 시간, 초)
   kease?: 'ease' | 'linear';
+  /** 컨스트레인: 다른 오브젝트(src)의 위치·회전·크기를 따라간다 */
+  con?: ObjCon;
 }
+
+/**
+ * 컨스트레인 (Maya처럼 먼저 고른 것 = 기준 src).
+ * p·r·s = 위치·회전·크기를 따라갈지. off = 만들 때의 간격을 유지할지.
+ * lx·ly = 기준 가운데에서 이 오브젝트 가운데까지 (회전을 따라가면 기준의 회전 전 좌표, 크기를 따라가면 기준 폭에 대한 비율)
+ * dr = 회전 차이, ks = 폭 비율 (이 오브젝트 폭 / 기준 폭)
+ */
+export interface ObjCon { src: string; p: boolean; r: boolean; s: boolean; off: boolean; lx: number; ly: number; dr: number; ks: number }
 
 /** 오브젝트 키: 그 시점의 위치·크기·회전·투명도 */
 /** ei·eo: 이즈 인/아웃 세기 0~1 (없으면 오브젝트의 기본 움직임을 따른다) */
@@ -91,8 +101,55 @@ export function poseAt(l: ImageLayer, t: number): ObjPose {
   const m = (p: number, q: number) => p + (q - p) * k;
   return { x: m(a.x, b.x), y: m(a.y, b.y), w: m(a.w, b.w), h: m(a.h, b.h), rot: m(a.rot, b.rot), op: m(a.op, b.op) };
 }
+/** 기준(a)과 맞출 것(b)의 지금 모습으로 컨스트레인을 만든다 */
+export function makeCon(src: string, a: ObjPose, b: ObjPose, o: { p: boolean; r: boolean; s: boolean; off: boolean }): ObjCon {
+  const con: ObjCon = { src, p: o.p, r: o.r, s: o.s, off: o.off, lx: 0, ly: 0, dr: 0, ks: 1 };
+  if (!o.off) return con;
+  if (o.s) con.ks = b.w / Math.max(1e-6, a.w);
+  if (o.r) con.dr = b.rot - a.rot;
+  let dx = b.x + b.w / 2 - (a.x + a.w / 2), dy = b.y + b.h / 2 - (a.y + a.h / 2);
+  if (o.r) { const c = Math.cos(-a.rot), s = Math.sin(-a.rot); [dx, dy] = [dx * c - dy * s, dx * s + dy * c]; }
+  if (o.s) { dx /= Math.max(1e-6, a.w); dy /= Math.max(1e-6, a.w); }
+  con.lx = dx; con.ly = dy;
+  return con;
+}
+/** 컨스트레인을 적용한 모습: base = 이 오브젝트 자체 모습, a = 기준 모습. 크기는 폭을 맞추고 세로는 자기 비율 */
+export function applyCon(con: ObjCon, base: ObjPose, a: ObjPose): ObjPose {
+  const o: ObjPose = { ...base };
+  if (con.s) { o.w = a.w * con.ks; o.h = o.w * (base.h / Math.max(1e-6, base.w)); }
+  if (con.r) o.rot = a.rot + con.dr;
+  let cx = base.x + base.w / 2, cy = base.y + base.h / 2;
+  if (con.p) {
+    let dx = con.lx, dy = con.ly;
+    if (con.s) { dx *= a.w; dy *= a.w; }
+    if (con.r) { const c = Math.cos(a.rot), s = Math.sin(a.rot); [dx, dy] = [dx * c - dy * s, dx * s + dy * c]; }
+    cx = a.x + a.w / 2 + dx; cy = a.y + a.h / 2 + dy;
+  }
+  o.x = cx - o.w / 2; o.y = cy - o.h / 2;
+  return o;
+}
+/** 이 오브젝트가 (컨스트레인을 따라) 기준으로 삼는 오브젝트들 — 돌고 도는 연결을 막는 데 쓴다 */
+export function conChain(c: Cut, l: ImageLayer): ImageLayer[] {
+  const out: ImageLayer[] = [];
+  let cur: ImageLayer | undefined = l;
+  while (cur?.con && out.length < 20) {
+    const id: string = cur.con.src;
+    cur = c.layers.find((x): x is ImageLayer => x.kind === 'image' && x.id === id);
+    if (!cur || out.includes(cur)) break;
+    out.push(cur);
+  }
+  return out;
+}
+/** 컨스트레인까지 적용한 t초의 모습 (t 없음 = 지금 값) */
+export function conPose(c: Cut, l: ImageLayer, t?: number, depth = 0): ObjPose {
+  const base: ObjPose = t !== undefined && l.keys?.length ? poseAt(l, t) : { x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, op: l.opacity };
+  if (!l.con || depth > 8) return base;
+  const src = c.layers.find((x): x is ImageLayer => x.kind === 'image' && x.id === l.con!.src);
+  if (!src || src === l) return base;
+  return applyCon(l.con, base, conPose(c, src, t, depth + 1));
+}
 /** 키 2개 이상인 오브젝트가 있으면 컷 안에서 움직인다 */
-export const isAnimated = (c: Cut): boolean => c.layers.some((l) => l.kind === 'image' && (l.keys?.length || 0) > 1);
+export const isAnimated = (c: Cut): boolean => c.layers.some((l) => l.kind === 'image' && ((l.keys?.length || 0) > 1 || (!!l.con && conChain(c, l).some((x) => (x.keys?.length || 0) > 1))));
 
 export type Layer = DrawLayer | TextLayer | ImageLayer;
 

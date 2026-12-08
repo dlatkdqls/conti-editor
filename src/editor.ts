@@ -1,5 +1,5 @@
 // 편집 화면: 그리기(S펜 필압), 지우개, 글자, 화면 이동·확대, 실행 취소
-import { camMoveShort, defaultCam, poseAt, type ObjKey, newDrawLayer, newImageLayer, newTextLayer, shotOf, uid, type Cam, type CamRect, type Persp, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
+import { applyCon, camMoveShort, conChain, conPose, defaultCam, makeCon, poseAt, type ObjCon, type ObjKey, newDrawLayer, newImageLayer, newTextLayer, shotOf, uid, type Cam, type CamRect, type Persp, type Cut, type DrawLayer, type ImageLayer, type Layer, type Project, type TextItem, type TextLayer } from './model';
 import { bitmap, compositeCut, drawImageLayer, drawText, textBox } from './render';
 import { flushLayer } from './storage';
 import { cleanCurve, outline, recognize } from './shapes';
@@ -21,6 +21,7 @@ type Action =
   | { t: 'img'; layer: ImageLayer; before: Geo; after: Geo }
   | { t: 'layers'; before: Layer[]; after: Layer[] }
   | { t: 'keys'; layer: ImageLayer; before: ObjKey[]; after: ObjKey[]; gb: Geo & { op: number }; ga: Geo & { op: number } }
+  | { t: 'con'; layer: ImageLayer; before?: ObjCon; after?: ObjCon; gb: Geo; ga: Geo }
   | { t: 'multi'; list: Action[] };
 
 type Geo = { x: number; y: number; w: number; h: number; rot: number };
@@ -167,7 +168,17 @@ export class Editor {
   private textDrag: { id: number; item: TextItem; layer: TextLayer; dx: number; dy: number; before: TextItem[]; moved: boolean; sx: number; sy: number } | null = null;
 
   // 이미지 선택·변형
-  selImg: ImageLayer | null = null;
+  private _selImg: ImageLayer | null = null;
+  /** 지금 고른 것 바로 앞에 고른 오브젝트 (Maya처럼 먼저 고른 것 = 맞추기 기준) */
+  prevImg: ImageLayer | null = null;
+  private lastImg: ImageLayer | null = null;
+  get selImg(): ImageLayer | null { return this._selImg; }
+  set selImg(l: ImageLayer | null) {
+    if (l && l !== this.lastImg) { this.prevImg = this.lastImg; this.lastImg = l; }
+    this._selImg = l;
+  }
+  /** 기준(①)·맞출 것(②) 표시를 그림 칸에 보일지 (🔗 맞추기 상자가 열려 있을 때) */
+  conHint = false;
   private imgBmp = new WeakMap<ImageLayer, ImageBitmap>();
   private imgDrag: { id: number; mode: 'move' | 'scale' | 'rotate'; layer: ImageLayer; before: Geo; px: number; py: number; d0: number; a0: number } | null = null;
 
@@ -206,6 +217,7 @@ export class Editor {
     this.commitTextEdit();
     this.selText = null;
     this.selImg = null;
+    this.prevImg = this.lastImg = null;
     const token = ++this.loadToken;
     this.cut = cut;
     this.baseBmp = null;
@@ -379,6 +391,11 @@ export class Editor {
       this.selText = null;
     } else if (a.t === 'img') {
       Object.assign(a.layer, isUndo ? a.before : a.after);
+    } else if (a.t === 'con') {
+      const v = isUndo ? a.before : a.after;
+      if (v) a.layer.con = { ...v }; else delete a.layer.con;
+      Object.assign(a.layer, isUndo ? a.gb : a.ga);
+      this.ev.keys?.();
     } else if (a.t === 'keys') {
       a.layer.keys = (isUndo ? a.before : a.after).map((k) => ({ ...k }));
       const g = isUndo ? a.gb : a.ga;
@@ -475,6 +492,7 @@ export class Editor {
     g.fillRect(0, 0, this.view.width, this.view.height);
     const c = this.cut;
     if (c) {
+      this.applyCons();
       this.viewTransform(g);
       if (this.flipView) { g.translate(c.w, 0); g.scale(-1, 1); }
       g.shadowColor = 'rgba(0,0,0,0.5)';
@@ -517,7 +535,7 @@ export class Editor {
       if (this.perspOn) this.paintPersp(g, c);
       if (this.guide.aspect || this.guide.safe || this.guide.center) this.paintGuide(g, c);
       if (c.cam || this.tool === 'camera') this.paintCam(g, c);
-      if (this.selImg && c.layers.includes(this.selImg)) this.paintImgSel(g, this.selImg);
+      if (this.selImg && c.layers.includes(this.selImg)) { this.paintConHint(g, c, this.selImg); this.paintImgSel(g, this.selImg); }
       const sel = this.textEdit || this.selText;
       if (sel) {
         const b = textBox(g, sel.item);
@@ -2432,6 +2450,91 @@ export class Editor {
         l.rot = a;
       }
     }
+    this.render();
+  }
+
+  /** 맞추기 기준(①)과 맞출 것(②), 이미 연결된 기준까지의 선 */
+  private paintConHint(g: CanvasRenderingContext2D, c: Cut, l: ImageLayer) {
+    const s = this.scale;
+    const box = (x: ImageLayer, col: string, tag: string) => {
+      g.save();
+      g.translate(x.x + x.w / 2, x.y + x.h / 2);
+      g.rotate(x.rot);
+      g.strokeStyle = col;
+      g.lineWidth = 2.5 / s;
+      g.setLineDash([10 / s, 5 / s]);
+      g.strokeRect(-x.w / 2 - 4 / s, -x.h / 2 - 4 / s, x.w + 8 / s, x.h + 8 / s);
+      g.setLineDash([]);
+      g.fillStyle = col;
+      g.font = `bold ${16 / s}px sans-serif`;
+      g.textBaseline = 'bottom';
+      g.fillText(tag, -x.w / 2, -x.h / 2 - 6 / s);
+      g.restore();
+    };
+    const line = (a: ImageLayer, b: ImageLayer, col: string) => {
+      g.save();
+      g.strokeStyle = col;
+      g.lineWidth = 2 / s;
+      g.setLineDash([4 / s, 4 / s]);
+      g.beginPath();
+      g.moveTo(a.x + a.w / 2, a.y + a.h / 2);
+      g.lineTo(b.x + b.w / 2, b.y + b.h / 2);
+      g.stroke();
+      g.restore();
+    };
+    const src = l.con ? c.layers.find((x): x is ImageLayer => x.kind === 'image' && x.id === l.con!.src) : undefined;
+    if (src) { line(src, l, '#2e9e5b'); box(src, '#2e9e5b', '🔗 기준'); }
+    // 이 오브젝트를 따라가는 것들
+    const fol = c.layers.filter((x): x is ImageLayer => x.kind === 'image' && x.con?.src === l.id);
+    for (const f of fol) { line(l, f, '#2e9e5b'); box(f, '#2e9e5b', '🔗 따라감'); }
+    const p = this.prevImg;
+    if (this.conHint && p && p !== l && p !== src && !fol.includes(p) && c.layers.includes(p)) { box(p, '#e9783c', '① 기준'); box(l, '#4b8cf5', '② 맞출 것'); }
+  }
+
+  /** 컨스트레인이 걸린 오브젝트를 기준에 맞춰 지금 값을 고친다 (그리기 전에 매번) */
+  applyCons() {
+    const c = this.cut;
+    if (!c) return;
+    for (const l of c.layers) {
+      if (l.kind !== 'image' || !l.con) continue;
+      const p = conPose(c, l);
+      l.x = p.x; l.y = p.y; l.w = p.w; l.h = p.h; l.rot = p.rot;
+    }
+  }
+  /** 기준 a에 b를 맞춘다. link = 따라가기(컨스트레인), 아니면 한 번만. 실패하면 이유 */
+  conMatch(a: ImageLayer, b: ImageLayer, o: { p: boolean; r: boolean; s: boolean; off: boolean }, link: boolean): string {
+    const c = this.cut;
+    if (!c || a === b || !c.layers.includes(a) || !c.layers.includes(b)) return '같은 컷의 오브젝트 두 개를 고르세요';
+    if (!o.p && !o.r && !o.s) return '위치·회전·크기 중 하나는 켜세요';
+    if (link && conChain(c, a).concat(a).some((x) => x.con?.src === b.id || x === b)) return '서로 따라가게 되어 연결할 수 없습니다 (기준이 이미 맞출 것을 따라감)';
+    this.applyCons();
+    const gb = geo(b);
+    if (link) {
+      const before = b.con ? { ...b.con } : undefined;
+      b.con = makeCon(a.id, conPose(c, a), conPose(c, b), o);
+      const p = conPose(c, b);
+      Object.assign(b, { x: p.x, y: p.y, w: p.w, h: p.h, rot: p.rot });
+      this.push({ t: 'con', layer: b, before, after: { ...b.con }, gb, ga: geo(b) });
+    } else {
+      const p = applyCon(makeCon(a.id, conPose(c, a), conPose(c, b), { ...o, off: false }), conPose(c, b), conPose(c, a));
+      Object.assign(b, { x: p.x, y: p.y, w: p.w, h: p.h, rot: p.rot });
+      if (b.keys?.length) this.setKey(b, { ...gb, op: b.opacity });
+      else this.push({ t: 'img', layer: b, before: gb, after: geo(b) });
+    }
+    this.ev.keys?.();
+    this.contentChanged();
+    this.render();
+    return '';
+  }
+  /** 컨스트레인 풀기: 지금 있는 자리에 그대로 둔다 */
+  conUnlink(b: ImageLayer) {
+    if (!b.con) return;
+    this.applyCons();
+    const g = geo(b);
+    this.push({ t: 'con', layer: b, before: { ...b.con }, after: undefined, gb: g, ga: g });
+    delete b.con;
+    this.ev.keys?.();
+    this.contentChanged();
     this.render();
   }
 

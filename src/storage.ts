@@ -73,7 +73,7 @@ export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.layer', l.blob) }
         : l.kind === 'image'
-          ? { id: l.id, kind: 'image', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.img', l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, keys: l.keys || [], kease: l.kease || 'ease', note: !!l.note, noteKind: l.noteKind, noteR: l.noteR }
+          ? { id: l.id, kind: 'image', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.img', l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, keys: l.keys || [], kease: l.kease || 'ease', note: !!l.note, noteKind: l.noteKind, noteR: l.noteR, ...(l.con ? { con: l.con } : {}) }
           : { id: l.id, kind: 'text', name: l.name, visible: l.visible, opacity: l.opacity, items: l.items },
     ),
   }));
@@ -102,7 +102,7 @@ export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Pro
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: l.blob ? getBlob(l.blob) : null, canvas: null, rev: 0, savedRev: 0 }
         : l.kind === 'image'
-          ? (l.blob && getBlob(l.blob) ? { id: l.id, kind: 'image', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: getBlob(l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot || 0, keys: Array.isArray(l.keys) ? l.keys : [], kease: l.kease === 'linear' ? 'linear' : 'ease', note: !!l.note, noteKind: l.noteKind, noteR: l.noteR } : null)
+          ? (l.blob && getBlob(l.blob) ? { id: l.id, kind: 'image', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, blob: getBlob(l.blob), x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot || 0, keys: Array.isArray(l.keys) ? l.keys : [], kease: l.kease === 'linear' ? 'linear' : 'ease', note: !!l.note, noteKind: l.noteKind, noteR: l.noteR, ...(l.con && typeof l.con.src === 'string' ? { con: l.con } : {}) } : null)
           : { id: l.id, kind: 'text', name: l.name, visible: l.visible !== false, opacity: l.opacity ?? 1, items: l.items || [] },
     ).filter(Boolean);
     const thumb = c.thumb ? getBlob(c.thumb) : null;

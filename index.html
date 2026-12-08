@@ -281,6 +281,23 @@
           </div>
           <p class="dim small" id="keyHelp">👆 선택 도구로 이미지나 오브젝트(올가미 → 🧩 오브젝트로)를 고르세요. 시간을 옮기고 위치·크기·회전·투명도를 바꾼 뒤 ◆ 키. 키가 2개 이상이면 재생에서 움직입니다.</p>
       </section>
+      <section class="box fold" data-fold="con" id="conBox">
+          <h3>🔗 맞추기 (컨스트레인) <span id="conInfo" class="dim small grow"></span></h3>
+          <p class="small" id="conPair"></p>
+          <div class="row wrap small">
+            <label title="가운데를 기준 가운데에"><input id="conP" type="checkbox" checked /> 위치</label>
+            <label title="회전을 기준과 같게"><input id="conR" type="checkbox" checked /> 회전</label>
+            <label title="가로 폭을 기준과 같게 (세로는 자기 비율)"><input id="conS" type="checkbox" checked /> 크기</label>
+            <label title="켜면 지금 떨어진 간격·각도·크기 차이를 그대로 두고 따라갑니다 (Maya의 Maintain Offset)"><input id="conOff" type="checkbox" /> 간격 유지</label>
+          </div>
+          <div class="row wrap">
+            <button id="conOnce" class="mini" title="② 를 ① 자리로 한 번만 옮깁니다 (키가 있으면 지금 시간에 키)">⤵ 한 번 맞추기</button>
+            <button id="conLink" class="mini primary" title="② 가 ① 을 계속 따라갑니다. ① 을 옮기거나 키로 움직이면 ② 도 따라갑니다 (재생·영상 포함)">🔗 따라가기</button>
+            <button id="conSwap" class="mini" title="① 기준과 ② 맞출 것을 바꿉니다">⇄ 바꾸기</button>
+            <button id="conCut" class="mini" title="따라가기를 풀고 지금 자리에 둡니다">✂ 풀기</button>
+          </div>
+          <p class="dim small">Maya처럼 <b>먼저 고른 것이 기준(①)</b>입니다. 👆 선택 도구로 기준 오브젝트를 누르고, 맞출 오브젝트를 다음에 누르세요. 따라가는 동안 ② 의 맞춘 값은 직접 옮길 수 없습니다(✂ 풀기).</p>
+      </section>
       <section class="box fold" data-fold="input">
         <h3>✋ 입력</h3>
         <label class="row small"><input id="touchOff" type="checkbox" /> 터치 끄기 (그림 칸은 펜으로만, 손가락 이동·확대도 안 함)</label>
