@@ -1,0 +1,17 @@
+{
+  "name": "콘티 편집기",
+  "short_name": "콘티",
+  "description": "스토리보드 컷에 그림·글을 덧붙여 고치고 PNG·PDF로 내보내는 도구",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#2b2b2e",
+  "theme_color": "#e9783c",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

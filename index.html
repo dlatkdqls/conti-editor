@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#e9783c" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <title>콘티 편집기</title>
+  <script type="module" crossorigin src="./assets/index-CfFIMtTq.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-kOj2Ar8Q.css">
+</head>
+<body>
+  <header id="topbar">
+    <button id="btnCuts" class="icon" title="컷 목록 열기/닫기">☰</button>
+    <input id="projName" class="projname" title="프로젝트 이름(파일 이름 앞부분)" spellcheck="false" />
+    <span id="projVer" class="ver"></span>
+    <span class="sep"></span>
+    <div class="group" id="tools">
+      <button data-tool="select" class="tool" title="선택: 이미지 옮기기·크기·회전 (V)">👆<span class="lbl"> 선택</span></button>
+      <button data-tool="pen" class="tool on" title="펜 (P)">✏️<span class="lbl"> 펜</span></button>
+      <select id="brushKind" title="붓 종류 (고르면 펜으로 바뀜)"></select>
+      <button id="btnPenOpt" class="icon" title="펜 설정: 시작·끝 굵기, 손떨림 보정, 곡선 정리 세기">⚙</button>
+      <button id="btnPresets" class="icon" title="자주 쓰는 펜: 붓·굵기·색·곡선 정리 값을 저장해 두고 한 번에 불러오기">★</button>
+      <button id="btnCurve" class="icon" title="곡선 정리: 펜을 떼면 웨이브·곡선을 매끈하게 (켜면 파랑, 세기는 ⚙)">〰</button>
+      <button data-tool="eraser" class="tool" title="지우개 (E) · 길게 누르면 지금 레이어 비우기">🧽<span class="lbl"> 지우개</span></button>
+      <button data-tool="text" class="tool" title="글자 (T)">🔤<span class="lbl"> 글자</span></button>
+      <button data-tool="hand" class="tool" title="화면 이동 (H)">✋<span class="lbl"> 이동</span></button>
+      <button id="btnTouchOff" class="icon" title="터치 끄기: 그림 칸에서 손가락·손바닥을 모두 무시하고 펜으로만 (켜면 빨강)">🚫👆</button>
+      <button data-tool="lasso" class="tool" title="올가미: 둘러싼 부분을 옮기기·크기·회전·뒤집기 (L)">➰<span class="lbl"> 올가미</span></button>
+    </div>
+    <label class="group sizebox" title="펜·지우개 크기">
+      <span class="dotbox"><span id="sizeDot" class="sizedot"></span></span>
+      <input id="size" type="range" min="1" max="80" value="6" />
+      <input id="sizeVal" type="number" min="1" max="80" step="1" value="6" title="크기 숫자로 입력 (Enter)" />
+    </label>
+    <div class="group" id="swatches"></div>
+    <input id="color" type="color" value="#e53935" title="색상 고르기" />
+    <span class="sep"></span>
+    <button id="btnUndo" title="실행 취소 (Ctrl+Z)">↶</button>
+    <button id="btnRedo" title="다시 실행 (Ctrl+Y)">↷</button>
+    <span class="sep"></span>
+    <div class="group ftabs" id="ftabs" title="기능 묶음: 누르면 아래 줄에 펼쳐지고, 다시 누르면 접힙니다">
+      <button data-tab="draw" class="ftab" title="채우기·도형·카메라·스포이드·필압·미러">🖌<span class="lbl"> 그리기 ▾</span></button>
+      <button data-tab="view" class="ftab" title="콘티·3D 보기, 가이드, 투시, 뒤집어 보기">👁<span class="lbl"> 보기 ▾</span></button>
+      <button data-tab="cut" class="ftab" title="컷 추가·삭제, 이미지 넣기·붙여넣기">🎞<span class="lbl"> 컷 ▾</span></button>
+      <button data-tab="file" class="ftab" title="새로 만들기, 불러오기">📁<span class="lbl"> 파일 ▾</span></button>
+    </div>
+    <span class="grow"></span>
+    <button id="btnTimeline" class="tool" title="타임라인 보기/숨기기 (컷 길이를 끌어서 조절 · 전체 음악)">🎞<span class="lbl"> 타임라인</span></button>
+    <button id="btnPlay" class="accent" title="지금 컷부터 재생 (컷마다 정한 시간대로)">▶<span class="lbl"> 재생</span></button>
+    <button id="btnSync" class="icon" title="구글 드라이브 이어하기 (PC ↔ 탭)">☁</button>
+    <button id="btnSave" title="프로젝트 저장 (Ctrl+S)">💾<span class="lbl"> 저장</span></button>
+    <button id="btnExport" class="accent" title="PNG·PDF 내보내기 / 공유">📤<span class="lbl"> 내보내기</span></button>
+    <button id="btnFull" class="icon" title="전체 화면: 주소창·즐겨찾기 줄 숨기기 (한 번 더 누르면 돌아옴)">⛶</button>
+    <button id="btnMenu" class="icon" title="더 보기">⋯</button>
+    <button id="btnSide" class="icon" title="정보·레이어 패널">☷</button>
+  </header>
+  <div id="subbar" hidden>
+    <div class="subtab group" data-tab="draw">
+      <div class="group" id="tools2">
+        <button data-tool="fill" class="tool" title="채우기: 닫힌 영역을 지금 색으로 (G)">🪣 채우기</button>
+        <button data-tool="shape" class="tool" title="도형: 끌어서 직선·화살표·네모·원 (U)">📏 도형</button>
+        <select id="shapeKind" title="도형 종류">
+        <option value="line">／ 직선</option><option value="arrow">➔ 화살표</option><option value="rect">▭ 네모</option><option value="ellipse">◯ 원</option>
+      </select>
+        <button data-tool="camera" class="tool" title="카메라: 시작(초록)·끝(빨강) 프레임을 끌어 옮기고, 모서리로 크기 (C)">🎥 카메라</button>
+        <button data-tool="picker" class="tool" title="스포이드: 화면에서 색 집기 (I · PC는 펜 상태에서 Alt+클릭)">🧪 스포이드</button>
+      </div>
+      <span class="sep"></span>
+      <button id="btnPressure" class="tool" title="S펜 필압 켜기/끄기 (끄면 늘 같은 굵기)">필압 켬</button>
+      <button id="btnAddColor" class="icon" title="지금 색을 팔레트에 추가 (팔레트 색을 길게 누르거나 오른쪽 클릭하면 지우기)">＋🎨</button>
+      <select id="mirrorSel" title="미러 그리기 (대칭)">
+      <option value="off">🪞 미러 끔</option><option value="x">🪞 좌우 대칭</option><option value="y">🪞 상하 대칭</option><option value="xy">🪞 4방향</option>
+    </select>
+      <button id="btnMirrorCenter" class="icon" hidden title="대칭 기준점을 가운데로 (보라색 동그라미를 끌면 기준점이 옮겨지고, 옮겨져 있으면 이 버튼이 보라)">⊕</button>
+    </div>
+    <div class="subtab group" data-tab="view">
+      <div class="group seg" id="views" title="보기">
+      <button data-view="base" class="tool" title="콘티 그림만">콘티</button>
+      <button data-view="3d" class="tool" title="3D 레이아웃만">3D</button>
+      <button data-view="side" class="tool" title="왼쪽 3D · 오른쪽 콘티">나란히</button>
+      <button data-view="overlay" class="tool" title="콘티 위에 3D 반투명">겹쳐</button>
+    </div>
+      <input id="overlayAlpha" type="range" min="0" max="100" value="50" title="겹쳐 보기 3D 진하기" hidden />
+      <span class="sep"></span>
+      <button id="btnGuide" class="tool" title="보기 가이드: 어니언 스킨(앞뒤 컷)·화면비·세이프 영역">👁 가이드</button>
+      <button id="btnPersp" class="tool" title="투시 가이드 (켜기/끄기 · 1·2·3점 · 소실점 옮기기)">📐 투시</button>
+      <button id="btnFlipView" class="tool" title="화면만 좌우로 뒤집어 보기 (그림은 그대로) (M)">⇋ 뒤집어 보기</button>
+    </div>
+    <div class="subtab group" data-tab="cut">
+      <button id="btnCutAddTop" title="지금 컷 뒤에 빈 컷(페이지) 추가">＋ 컷</button>
+      <button id="btnCutDelTop" title="지금 컷(페이지) 삭제">－ 컷</button>
+      <span class="sep"></span>
+      <button id="btnInsertImg" title="이미지 넣기 (파일)">🖼 이미지</button>
+      <button id="btnPaste" title="클립보드 이미지 붙여넣기 (Ctrl+V)">📋 붙여넣기</button>
+    </div>
+    <div class="subtab group" data-tab="file">
+      <button id="btnNew" title="빈 장면으로 새로 만들기">📄 새로 만들기</button>
+      <button id="btnImport" title="이미지·폴더 불러오기">📂 불러오기</button>
+    </div>
+    <span class="grow"></span>
+    <button id="subClose" class="mini" title="접기">▴ 접기</button>
+  </div>
+
+  <main id="main">
+    <aside id="cutlist">
+      <div class="cutfilter">
+        <select id="cutFilter" title="상태로 골라 보기">
+          <option value="all">전체 보기</option><option value="">미지정만</option><option value="draft">초안만</option><option value="fix">수정 필요만</option><option value="ok">확정만</option><option value="tk0">🎬 영상 없음</option><option value="tk1">🎬 영상 고르는 중</option><option value="tk2">🎬 영상 확정</option><option value="rr">🔁 다시 뽑을 샷</option>
+        </select>
+        <div id="takeSum" class="small" hidden></div>
+      </div>
+      <div id="cuts"></div>
+      <div class="cutactions">
+        <button id="btnAddCut" title="빈 컷 추가">＋ 빈 컷</button>
+        <button id="btnPanelAdd" title="같은 샷에 패널 추가 (지금 그림을 복사) — 한 샷 안의 움직임·타이밍 나누기">＋ 패널</button>
+        <button id="btnDupCut" title="현재 컷 복제">복제</button>
+        <button id="btnDelCut" title="현재 컷 삭제">삭제</button>
+      </div>
+    </aside>
+    <div class="split" id="splitL" title="끌어서 컷 목록 폭 바꾸기 (두 번 누르면 처음대로)"></div>
+
+    <section id="stage">
+      <div id="comparePane" hidden>
+        <div class="panelabel" id="compareLabel">3D 이미지</div>
+        <canvas id="cmpCanvas"></canvas>
+      </div>
+      <div id="keyGraph" class="floatwin" hidden>
+        <div id="kgHead" class="row">
+          <b>📈 키 그래프</b>
+          <select id="kgTarget" title="키를 볼 대상"><option value="obj">🔑 오브젝트</option><option value="cam">🎥 카메라</option></select>
+          <span id="kgName" class="dim small grow"></span>
+          <select id="kgCh" title="볼 값"></select>
+          <button id="kgClose" class="mini" title="닫기">✕</button>
+        </div>
+        <canvas id="kgCanvas"></canvas>
+        <div class="row wrap small">
+          <span id="kgSel" class="dim"></span>
+          <span class="grow"></span>
+          이즈 인 <input id="kgEi" type="range" min="0" max="100" title="이 키로 들어올 때 천천히 (0 = 그대로 부딪힘)" />
+          이즈 아웃 <input id="kgEo" type="range" min="0" max="100" title="이 키에서 나갈 때 천천히 출발" />
+        </div>
+        <div class="row wrap small">
+          <button class="mini" data-ease="0,0" title="일정한 속도">일정</button>
+          <button class="mini" data-ease="0.33,0.33" title="부드럽게 서고 출발">이지 이즈</button>
+          <button class="mini" data-ease="0.8,0.8" title="강하게 서고 출발">강한 이즈</button>
+          <button class="mini" data-ease="0.8,0" title="들어올 때만 천천히 (멈추듯 도착)">이즈 인</button>
+          <button class="mini" data-ease="0,0.8" title="나갈 때만 천천히 (천천히 출발)">이즈 아웃</button>
+          <label><input id="kgAll" type="checkbox" /> 모든 키에</label>
+          <button id="kgFlat" class="mini" title="고른 키의 기울기를 0(평평)으로">기울기 0</button>
+          <label title="켜면 키 양쪽 손잡이가 같이 움직이고, 끄면 한쪽만 (Alt를 누른 채 끌면 반대로)"><input id="kgLink" type="checkbox" checked /> 양쪽 같이</label>
+          <span class="dim">키 끌기 = 시간·값 · 손잡이 가로 = 이즈 세기, 세로 = 기울기 · 빈 곳 = 시간 이동</span>
+        </div>
+      </div>
+      <div id="canvasWrap">
+        <canvas id="view"></canvas>
+        <div class="panelabel" id="mainLabel" hidden>콘티 (편집)</div>
+        <div id="empty" class="empty">
+          <h2>콘티 편집기</h2>
+          <p>빈 장면에 바로 그리거나, 콘티·3D 그림을 불러와 고칠 수 있습니다.</p>
+          <div class="row" style="justify-content:center;pointer-events:auto">
+            <button id="emptyNew" class="primary">📄 빈 장면으로 시작</button>
+            <button id="emptyImport">📂 불러오기</button>
+          </div>
+          <p class="dim">예: ABC_EP01_LAY_V02_C001.png → 컷 C001 (같은 컷은 가장 높은 버전만)</p>
+        </div>
+        <div id="zoomInfo" class="zoominfo"></div>
+        <button id="rotInfo" class="rotinfo" hidden title="화면이 돌아가 있습니다 · 누르면 바로 세우기 (그림은 그대로)"></button>
+        <div id="tlPreviewWrap" hidden><canvas id="tlPreview"></canvas><div id="tlPrevSub" class="plsub" hidden></div></div>
+      </div>
+    </section>
+
+    <div class="split" id="splitR" title="끌어서 오른쪽 칸 폭 바꾸기 (두 번 누르면 처음대로)"></div>
+    <aside id="side">
+      <div class="row small foldall"><span class="grow"></span><button id="foldOpen" class="mini" title="모든 상자 펼치기">▾ 모두 펼치기</button><button id="foldClose" class="mini" title="모든 상자 접기 (제목만 남김)">▸ 모두 접기</button></div>
+      <section class="box fold" data-fold="cut">
+        <h3>📋 컷 정보</h3>
+        <label class="row">컷 번호 <input id="cutNo" /></label>
+        <div class="row wrap shotrow">
+          <span id="shotInfo" class="dim small grow"></span>
+          <button id="btnPanelAdd2" class="mini" title="같은 샷에 패널 추가 (지금 그림을 복사)">＋ 패널</button>
+          <button id="btnPanelSplit" class="mini" title="이 패널부터 새 샷(새 컷 번호)으로 떼기">샷 나누기</button>
+          <button id="btnShotName" class="mini" title="이 샷(같은 번호의 이어진 패널 전부) 이름 바꾸기">✏ 샷 이름</button>
+          <button id="btnShotPrev" class="mini" title="이 샷을 앞 샷과 자리 바꾸기">◀ 샷</button>
+          <button id="btnShotNext" class="mini" title="이 샷을 뒤 샷과 자리 바꾸기">샷 ▶</button>
+          <button id="btnRenum" class="mini" title="샷 번호를 앞에서부터 차례대로 다시 매기기">🔢 번호 정리</button>
+        </div>
+        <label class="row">상태 <select id="cutStatus"><option value="">미지정</option><option value="draft">초안</option><option value="fix">수정 필요</option><option value="ok">확정</option></select></label>
+        <div id="rtBox" class="row wrap small" hidden><span id="rtInfo" class="dim"></span><button id="btnRtCmp" class="mini" title="받은 리테이크 칸과 지금 그림을 나란히 또는 밀어서 비교">⇆ 전·후 비교</button></div>
+        <div class="row wrap durrow">
+          <label class="row">시간 <input id="cutDur" type="number" min="0" step="0.1" title="초" /> 초</label>
+          <label class="row">= <input id="cutFrames" type="number" min="1" step="1" title="프레임" /> 프레임</label>
+          <label class="row">@ <select id="projFps" title="초당 프레임 (프로젝트 전체 · 내보내는 영상도 이 값)"><option>12</option><option>15</option><option>24</option><option>25</option><option>30</option><option>48</option><option>50</option><option>60</option></select> fps</label>
+        </div>
+        <p class="dim small" id="totalDur"></p>
+      </section>
+      <section class="box fold" data-fold="take">
+        <h3>🎬 생성 영상 <span id="takeInfo" class="dim small grow"></span></h3>
+        <div id="takeList" class="col"></div>
+        <video id="takeVideo" playsinline controls muted hidden></video>
+        <div class="row wrap">
+          <button id="takeAdd" class="mini" title="이 샷에 영상 판 넣기 (파일 이름과 상관없이)">＋ 판 넣기</button>
+          <button id="takeOkBtn" class="mini" title="지금 깔린 판으로 확정">✓ 이 판으로 확정</button>
+          <button id="takeHide" class="mini" title="판을 걷고 콘티 그림으로 보기 (판은 남아 있음)">콘티로 보기</button>
+          <button id="takeCmp" class="mini" title="이 샷의 판 2~4개를 나란히 같이 재생해 비교">▦ 나란히 보기</button>
+          <button id="takeReroll" class="mini" title="이 샷은 영상을 다시 뽑아야 함 (컷 목록 필터 🔁로 모아 보기)">🔁 다시 뽑기</button>
+        </div>
+      </section>
+      <section class="box fold" data-fold="snd">
+          <h3>🔊 사운드 <span id="soundName" class="dim small grow"></span></h3>
+          <div class="row wrap">
+            <button id="sndAdd" title="이 컷에 소리 파일 넣기 (mp3·wav·m4a 등)">＋ 넣기</button>
+            <button id="sndPlay" title="미리 듣기">▶</button>
+            <button id="sndFit" title="컷 길이를 소리 길이에 맞추기">길이 맞추기</button>
+            <button id="sndDel" title="소리 빼기">✕</button>
+          </div>
+      </section>
+      <section class="box fold" data-fold="cam">
+          <h3>🎥 카메라 <span id="camInfo" class="dim small grow"></span></h3>
+          <div class="row wrap">
+            <button id="camEdit" title="시작·끝 프레임 편집 (C)">＋ 넣기</button>
+            <select id="camEase" title="움직이는 방식"><option value="ease">부드럽게</option><option value="linear">일정하게</option></select>
+            <button id="camSwap" title="시작 ↔ 끝 바꾸기">⇄</button>
+            <button id="camDel" title="카메라 움직임 빼기">✕</button>
+            <button id="camGraphBtn" class="mini" title="카메라 키 그래프 (타이밍·이즈·기울기)">📈 그래프</button>
+          </div>
+          <div class="row wrap">
+            <select id="camMove" title="카메라 용어로 시작·끝 프레임 만들기"></select>
+            <select id="camAmt" title="세기"><option value="0.15">약하게</option><option value="0.3" selected>보통</option><option value="0.45">세게</option></select>
+          </div>
+          <label class="row small">📳 흔들림(핸드헬드) <input id="camShake" type="range" min="0" max="100" value="0" /></label>
+          <label class="row small" title="켜면 프레임 하나를 끌 때 두 프레임이 같이 움직입니다 (Shift를 누른 채 끌어도 됨)"><input id="camBoth" type="checkbox" /> 두 프레임 같이 옮기기</label>
+          <p class="dim small">✛ 가운데 표시를 끌면 줌 중심이 옮겨집니다. 시작·끝 타이밍은 📈 그래프나 타임라인의 🎥 표시를 끌어서.</p>
+      </section>
+      <section class="box fold" data-fold="tr">
+          <h3>🎞 전환 <span id="trInfo" class="dim small grow"></span></h3>
+          <label class="row small">들어올 때 <select id="trIn"><option value="">컷 (바로)</option><option value="fade">페이드 인 (검정에서)</option><option value="white">화이트 인 (흰색에서)</option><option value="dissolve">디졸브 (앞 컷과 겹침)</option></select>
+            <input id="trInD" type="number" min="0.05" step="0.1" value="0.5" title="초" />초</label>
+          <label class="row small">나갈 때 <select id="trOut"><option value="">컷 (바로)</option><option value="fade">페이드 아웃 (검정으로)</option><option value="white">화이트 아웃 (흰색으로)</option></select>
+            <input id="trOutD" type="number" min="0.05" step="0.1" value="0.5" title="초" />초</label>
+      </section>
+      <section class="box fold" data-fold="text">
+        <h3>💬 대사 · 메모</h3>
+        <label class="col">대사 <textarea id="cutDialogue" rows="3"></textarea></label>
+        <label class="col">메모 (고칠 점) <textarea id="cutMemo" rows="4"></textarea></label>
+        <label class="row small"><input id="cutModified" type="checkbox" /> 고친 컷으로 표시</label>
+      </section>
+      <section class="box fold" data-fold="layer">
+        <h3>🗂 레이어 <span class="grow"></span>
+          <button id="btnAddDraw" class="mini" title="그림 레이어 추가">＋그림</button>
+          <button id="btnAddText" class="mini" title="글자 레이어 추가">＋글자</button>
+        </h3>
+        <div id="layers"></div>
+        <div class="row small">
+          <button id="btnUnderDim" class="mini" title="지금 레이어 아래(밑그림·콘티 그림)를 흐리게 보기 — 위에 정리선 따기 좋게. 화면에서만, 저장·내보내기는 그대로">◐ 아래 흐리게</button>
+          <input id="underAlpha" type="range" min="5" max="80" title="아래 레이어 진하기 (%)" /><b id="underAlphaV"></b>
+        </div>
+        <div class="row small">
+          투명도 <input id="layerOpacity" type="range" min="0" max="100" value="100" />
+        </div>
+        <div class="row small layerbtns">
+          <button id="btnLayerUp" class="mini">위로</button>
+          <button id="btnLayerDown" class="mini">아래로</button>
+          <button id="btnLayerClear" class="mini">비우기</button>
+          <button id="btnLayerDel" class="mini">삭제</button>
+        </div>
+        <label class="row small"><input id="baseVisible" type="checkbox" checked /> 원본 이미지 보이기</label>
+      </section>
+      <section class="box fold" data-fold="key" id="keyBox">
+          <h3>🔑 오브젝트 키 <span id="keyInfo" class="dim small grow"></span></h3>
+          <div class="row small">시간 <input id="keyT" type="range" min="0" value="0" step="1" class="grow" /> <span id="keyTV" class="tltime"></span></div>
+          <div id="keyBar" class="keybar"></div>
+          <div id="keyObjs" class="row wrap keyobjs"></div>
+          <div class="row wrap">
+            <button id="keyPrev" class="mini" title="앞 키로">◀</button>
+            <button id="keyAdd" class="mini primary" title="지금 모습을 이 시간의 키로 (K)">◆ 키 넣기</button>
+            <button id="keyNext" class="mini" title="다음 키로">▶</button>
+            <button id="keyDel" class="mini" title="이 시간의 키 지우기">✕ 키</button>
+            <select id="keyEase" title="키 사이 기본 움직임 (그래프에서 키마다 따로 바꿀 수 있음)"><option value="ease">부드럽게</option><option value="linear">일정하게</option></select>
+            <button id="keyGraphBtn" class="mini" title="키 그래프 창 (이즈 인/아웃 고치기)">📈 그래프</button>
+          </div>
+          <p class="dim small" id="keyHelp">👆 선택 도구로 이미지나 오브젝트(올가미 → 🧩 오브젝트로)를 고르세요. 시간을 옮기고 위치·크기·회전·투명도를 바꾼 뒤 ◆ 키. 키가 2개 이상이면 재생에서 움직입니다.</p>
+      </section>
+      <section class="box fold" data-fold="con" id="conBox">
+          <h3>🔗 맞추기 (컨스트레인) <span id="conInfo" class="dim small grow"></span></h3>
+          <p class="small" id="conPair"></p>
+          <div class="row wrap small">
+            <label title="가운데를 기준 가운데에"><input id="conP" type="checkbox" checked /> 위치</label>
+            <label title="회전을 기준과 같게"><input id="conR" type="checkbox" checked /> 회전</label>
+            <label title="가로 폭을 기준과 같게 (세로는 자기 비율)"><input id="conS" type="checkbox" checked /> 크기</label>
+            <label title="켜면 지금 떨어진 간격·각도·크기 차이를 그대로 두고 따라갑니다 (Maya의 Maintain Offset)"><input id="conOff" type="checkbox" /> 간격 유지</label>
+          </div>
+          <div class="row wrap">
+            <button id="conOnce" class="mini" title="② 를 ① 자리로 한 번만 옮깁니다 (키가 있으면 지금 시간에 키)">⤵ 한 번 맞추기</button>
+            <button id="conLink" class="mini primary" title="② 가 ① 을 계속 따라갑니다. ① 을 옮기거나 키로 움직이면 ② 도 따라갑니다 (재생·영상 포함)">🔗 따라가기</button>
+            <button id="conSwap" class="mini" title="① 기준과 ② 맞출 것을 바꿉니다">⇄ 바꾸기</button>
+            <button id="conCut" class="mini" title="따라가기를 풀고 지금 자리에 둡니다">✂ 풀기</button>
+          </div>
+          <p class="dim small">Maya처럼 <b>먼저 고른 것이 기준(①)</b>입니다. 👆 선택 도구로 기준 오브젝트를 누르고, 맞출 오브젝트를 다음에 누르세요. 따라가는 동안 ② 의 맞춘 값은 직접 옮길 수 없습니다(✂ 풀기).</p>
+      </section>
+      <section class="box fold" data-fold="input">
+        <h3>✋ 입력</h3>
+        <label class="row small"><input id="touchOff" type="checkbox" /> 터치 끄기 (그림 칸은 펜으로만, 손가락 이동·확대도 안 함)</label>
+        <label class="row small"><input id="fingerDraw" type="checkbox" /> 손가락으로도 그리기</label>
+        <label class="row small"><input id="rotGesture" type="checkbox" /> 두 손가락으로 화면 돌리기 (0·90도 근처면 딱 맞춤)</label>
+        <p class="dim small">두 손가락 톡 = 되돌리기 · 세 손가락 톡 = 다시 하기</p>
+        <p class="dim small" id="penInfo">S펜을 쓰면 손가락·손바닥은 자동으로 화면 이동만 합니다.</p>
+      </section>
+    </aside>
+  </main>
+
+  <div id="timeline" hidden>
+    <div class="splitH" id="splitT" title="끌어서 타임라인 높이 바꾸기 (두 번 누르면 처음대로)"></div>
+    <div class="tlhead">
+      <button id="tlStart" class="mini" title="처음으로 (Home)">⏮</button>
+      <button id="tlRev" class="mini" title="거꾸로 재생 / 멈춤 (그림만, 소리 없음)">◀</button>
+      <button id="tlPlay" class="accent" title="재생 막대 위치부터 재생 / 멈춤 (Space)">▶</button>
+      <button id="tlEndBtn" class="mini" title="전체 길이 끝으로 (End)">⏭</button>
+      <button id="tlLoopBtn" class="mini" title="반복 재생 (끝나면 처음부터)">🔁</button>
+      <label class="small row" title="재생 막대를 끌거나 방향키로 옮길 때 소리 들려주기"><input id="tlScrubSnd" type="checkbox" checked /> 끌 때 소리</label>
+      <button id="tlCutBtn" class="mini" title="재생 막대 자리에서 자르기 (X) — 고른 것이 있으면 그것만, 없으면 그 자리의 그림·영상·사운드 모두">✂ 자르기</button>
+      <button id="tlMagnet" class="mini" title="자석: 끌 때 컷 경계·재생 막대·다른 클립 끝에 붙기">🧲 자석</button>
+      <button id="tlRipple" class="mini" title="뒤 밀기: 끌어 놓으면 같은 트랙의 뒤 클립을 밀어 자리를 만든다 (끄면 같은 트랙에서도 겹치기)">🔗 뒤 밀기</button>
+      <button id="tlFreePic" class="mini" title="그림 자유 배치: 컷 블록을 끌면 순서 대신 시간을 옮겨 컷 사이에 빈칸(검은 화면)을 둔다. 끄면 다시 이어 붙고, 빈칸은 기억해 두었다가 다시 켜면 돌아온다">↔ 자유 배치</button>
+      <button id="tlFollow" class="mini" title="클립 따라오기: 컷 길이·순서가 바뀌면 그 컷에서 시작하는 영상·사운드가 함께 움직인다">📎 따라오기</button>
+      <button id="tlAutoNum" class="mini" title="번호 자동: 순서가 바뀌면 샷 번호를 앞에서부터 다시 매긴다">🔢 번호 자동</button>
+      <button id="tlMulti" class="mini" title="여러 개 고르기 (PC: Shift·Ctrl+클릭, 빈 곳을 끌어 상자로)">☑ 여러 개</button>
+      <span class="row small" title="고른 영상·사운드 클립을 1프레임씩 옮기기. 컷 블록을 골랐으면 그 컷의 시작 경계를 옮깁니다(앞 컷↔이 컷 길이). 키보드: , .  /  Shift+, . = Shift 칸에 적은 프레임만큼">
+        <button id="tlNudgeL" class="mini" title="고른 클립 1프레임 앞으로 ( , )">◁1f</button>
+        <button id="tlNudgeR" class="mini" title="고른 클립 1프레임 뒤로 ( . )">1f▷</button>
+      </span>
+      <span id="tlSelInfo" class="small dim"></span>
+      <span id="tlTime" class="tltime">0:00+00</span>
+      <span class="row small" title="인·아웃: 이 구간만 재생하고 영상으로 내보냅니다. I = 재생 막대 자리를 인, O = 아웃 (Shift+I/O = 지우기). 칸에 직접: 10 / 0:10+05 / 245f, 비우면 처음·끝">
+        <button id="tlSetIn" class="mini" title="재생 막대 자리를 인(시작점)으로 (I)">[ 인</button>
+        <input id="tlInPt" type="text" style="width:5.6em" />
+        <input id="tlDur" type="text" style="width:5.6em" />
+        <button id="tlSetOut" class="mini" title="재생 막대 자리를 아웃(끝점)으로 (O)">아웃 ]</button>
+        <span id="tlRange" class="dim"></span>
+        <button id="tlClrIO" class="mini" title="인·아웃 지우기 (처음~끝 전체)">✕</button>
+      </span>
+      <label class="small row" title="← → 방향키로 재생 막대를 1프레임씩, Shift+방향키로 이 칸만큼 움직입니다"><span>Shift ←→</span><input id="tlStepN" type="number" min="1" max="999" style="width:3.6em" /><span>f</span></label>
+      <label class="small row" title="초당 프레임 (프로젝트 전체 · 내보내는 영상·Resolve도 이 값). 바꿔도 컷 길이(초)는 그대로이고 프레임 수가 다시 계산됩니다"><select id="tlFps"><option>12</option><option>15</option><option>24</option><option>25</option><option>30</option><option>48</option><option>50</option><option>60</option></select><span>fps</span></label>
+      <button id="tlEdit" class="mini" title="미리보기를 닫고 재생 막대가 있는 컷을 편집" hidden>✎ 편집으로</button>
+      <span id="tlInfo" class="dim small"></span>
+      <span id="vcPanel" class="row small" hidden>
+        <b>🎞 선택한 영상</b>
+        <select id="vcPos" title="화면 안 위치"><option value="full">화면 가득</option><option value="c">가운데</option><option value="tl">왼쪽 위</option><option value="tr">오른쪽 위</option><option value="bl">왼쪽 아래</option><option value="br">오른쪽 아래</option></select>
+        크기 <input id="vcSize" type="range" min="10" max="150" />
+        투명도 <input id="vcOp" type="range" min="5" max="100" />
+        <label><input id="vcAudio" type="checkbox" /> 영상 소리</label>
+        <button id="vcDetach" class="mini" title="영상에 딸린 소리를 사운드 트랙의 따로 된 클립으로 떼어 냅니다 (영상 소리는 꺼짐)">🔊 소리 분리</button>
+      </span>
+      <span class="grow"></span>
+      <span class="row small" title="타임라인 좌우 확대·축소 (PC: Ctrl+휠 · 탭: 두 손가락 벌리기)">
+        <button id="tlZoomOut" class="mini" title="축소">−</button>
+        <input id="tlZoom" type="range" min="2" max="600" value="40" />
+        <button id="tlZoomIn" class="mini" title="확대">+</button>
+        <button id="tlZoomFit" class="mini" title="전체 길이가 한 화면에 들어오게">↔ 맞춤</button>
+      </span>
+    </div>
+    <div class="tlbody">
+      <div class="tllabels">
+        <div class="tll tll-ruler"></div>
+        <div id="tlLabVid"></div>
+        <div class="tll tll-add"><button id="tlAddVTrack" class="mini" title="영상 트랙을 한 줄 더 (위 줄일수록 위에 겹칩니다)">＋ 영상 트랙</button></div>
+        <div class="tll tll-v">🎬 <input class="tname" data-key="pic" /></div>
+        <div class="tll tll-a" data-trk="snd"><span>🔊 <input class="tname" data-key="snd" /></span><button id="muteSnd" class="mini" title="컷 사운드 트랙 끄기/켜기">켬</button></div>
+        <div id="tlLabFree"></div>
+        <div class="tll tll-add"><button id="tlAddTrack" class="mini" title="사운드 클립 트랙을 한 줄 더">＋ 사운드 트랙</button></div>
+        <div class="tll tll-a" data-trk="bgm"><span>🎵 <input class="tname" data-key="bgm" /></span><button id="muteBgm" class="mini" title="음악 트랙 끄기/켜기">켬</button>
+          <button id="bgmAdd" class="mini" title="영상 전체에 깔 음악 넣기">＋</button><button id="bgmDel" class="mini" title="음악 빼기">✕</button></div>
+        <div class="tll tll-vol small">음악 크기 <input id="bgmVol" type="range" min="0" max="100" value="60" /> <span id="bgmName" class="dim bgmname"></span></div>
+      </div>
+      <div class="split" id="splitTL" title="끌어서 트랙 이름 칸 폭 바꾸기 (두 번 누르면 처음대로)"></div>
+      <div id="tlScroll">
+        <div id="tlInner">
+          <div id="tlRuler" title="눌러서 끌면 재생 막대가 움직입니다"></div>
+          <div id="tlVid"></div>
+          <div class="tltrack tladd"></div>
+          <div id="tlTrack"></div>
+          <div id="tlSnd" class="tltrack" data-trk="snd"></div>
+          <div id="tlFree"></div>
+          <div class="tltrack tladd"></div>
+          <div id="tlBgm" class="tltrack" data-trk="bgm"></div>
+          <div id="tlHead"><div class="knob"></div></div>
+          <div id="tlEndMk" title="아웃 뒤 (재생·내보내기 안 함)"></div>
+          <div id="tlInMk" title="인 앞 (재생·내보내기 안 함)"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <input id="fileBgm" type="file" accept="audio/*" hidden />
+  <input id="fileClip" type="file" accept="audio/*" multiple hidden />
+  <input id="fileVClip" type="file" accept="video/*" multiple hidden />
+
+  <!-- 글자 편집 패널 -->
+  <div id="textPanel" class="floating" hidden>
+    <textarea id="textInput" rows="3" placeholder="글자를 입력하세요"></textarea>
+    <div class="row small">
+      크기 <input id="textSize" type="range" min="8" max="200" value="48" /> <span id="textSizeVal">48</span>
+    </div>
+    <div class="row small">
+      <button id="textDone" class="accent">완료</button>
+      <button id="textDelete">삭제</button>
+    </div>
+  </div>
+
+  <!-- 불러오기 -->
+  <dialog id="dlgImport">
+    <h3>불러오기</h3>
+    <div class="col">
+      <b>어디에 넣을까요?</b>
+      <label><input type="radio" name="impTarget" value="base" checked /> 편집할 원본 (컷 그림)</label>
+      <label><input type="radio" name="impTarget" value="ref" /> 비교용 참고 (예: 3D 레이아웃)</label>
+      <p class="dim small">파일 이름의 컷 번호(C001, v7_001 등)로 컷을 맞춥니다. 없는 컷은 새로 만듭니다. *_COMPARE.png 는 건너뜁니다.<br />그림·음성·생성 영상을 섞어 골라도 됩니다: 그림은 컷 그림, 음성(mp3·wav)은 컷 사운드, 영상(mp4)은 그 컷의 생성 영상 판으로 들어갑니다. 예: C007.png · C007.mp3 · C007_v1.mp4</p>
+      <label id="impNewWrap"><input type="checkbox" id="impNew" /> <b>새 작업으로 불러오기</b> (지금 작업에 더하지 않고 새로 시작)</label>
+    </div>
+    <div class="row wrap">
+      <button id="impFolder">📁 폴더 고르기</button>
+      <button id="impFiles">🖼 파일 고르기 (그림·음성·영상)</button>
+      <button id="impProject">📦 프로젝트 파일(.ddsb) 열기</button>
+      <button id="impPdf" title="다른 프로그램에서 만든 콘티·스캔 PDF: 칸을 찾아 컷마다 (쪽 전체·격자도 가능)">📄 PDF를 컷 그림으로 (칸 나누기)</button>
+      <button id="impRetake" class="accent">📄 리테이크 PDF (수정 표시 받기)</button>
+    </div>
+    <p class="dim small">리테이크 PDF: 이 앱에서 내보낸 PDF에 펜·도형·댓글로 표시해 돌려받은 파일을 넣으세요. 컷마다 달라진 곳만 뽑아 📄 레이어로 얹고, 표시가 있는 컷은 '수정 필요'가 됩니다. 댓글 글은 메모로 옮깁니다. 📄 레이어는 편집 화면에서만 보이고 내보내기에는 빠져요.</p>
+    <div class="row end"><button id="impClose">닫기</button></div>
+  </dialog>
+
+  <!-- 이미지 넣을 곳 고르기 -->
+  <dialog id="dlgPlace">
+    <h3>이미지 넣기</h3>
+    <div id="placePreview" class="placeprev"></div>
+    <p class="dim small" id="placeInfo"></p>
+    <div class="col">
+      <button id="placeOnCut" class="accent">🧩 지금 컷 위에 올리기 (옮기기·크기·회전 가능)</button>
+      <button id="placeNewCut">➕ 새 컷으로 넣기 (지금 컷 바로 뒤)</button>
+    </div>
+    <div class="row end"><button id="placeCancel">취소</button></div>
+  </dialog>
+
+  <!-- 내보내기 -->
+  <dialog id="dlgExport">
+    <h3>내보내기 · 공유</h3>
+    <div class="col">
+      <b>범위</b>
+      <label><input type="radio" name="expScope" value="current" checked /> 현재 컷</label>
+      <label><input type="radio" name="expScope" value="modified" /> 고친 컷만 (<span id="expModCount">0</span>개)</label>
+      <label><input type="radio" name="expScope" value="all" /> 전체 컷</label>
+    </div>
+    <div class="col">
+      <b>형식</b>
+      <label><input type="radio" name="expFmt" value="png" checked /> PNG (컷마다 한 장)</label>
+      <label><input type="radio" name="expFmt" value="pdf6" /> PDF 콘티 시트 (한 쪽에 6컷)</label>
+      <label><input type="radio" name="expFmt" value="pdf1" /> PDF (한 쪽에 1컷, 크게)</label>
+      <label><input type="radio" name="expFmt" value="pdftable" /> 📋 표 콘티 PDF (A4 세로 · 컷/그림/대사/지시/시간)</label>
+      <label><input type="radio" name="expFmt" value="ddsb" /> 프로젝트 파일 (.ddsb)</label>
+      <label><input type="radio" name="expFmt" value="mp4" /> 🎬 영상 MP4 (컷 시간·사운드대로)</label>
+      <label><input type="radio" name="expFmt" value="report" /> 🔁 수정 완료 보고 PDF (리테이크 받은 컷: 받은 표시 | 고친 그림)</label>
+      <label><input type="radio" name="expFmt" value="aipack" /> 🤖 AI 영상용 컷 묶음 (컷 시작·끝 그림 PNG + 프롬프트 초안)</label>
+      <label><input type="radio" name="expFmt" value="resolve" /> 🎞 DaVinci Resolve로 넘기기 (FCPXML + 그림·영상·소리 · 늘 전체 컷)</label>
+      <div id="resolveOpts" class="col small" hidden>
+        <label class="row">PC에서 둘 폴더 <input id="resolveDir" placeholder="예: D:\작업\EP01\EDIT" style="flex:1" /></label>
+        <span class="dim">내보낸 파일을 모두 이 폴더에 두면 Resolve가 바로 찾습니다. 비워 두면 Resolve에서 "다시 연결"로 폴더를 한 번 골라 주면 됩니다.</span>
+      </div>
+      <label class="small" id="expNotesWrap"><input id="expNotes" type="checkbox" checked /> 그림 아래에 컷 번호·대사·메모 넣기 (AI에 보낼 때 추천)</label>
+    </div>
+    <div class="col" id="vidOpts" hidden>
+      <b>영상 설정</b>
+      <label class="row small">크기
+        <select id="vidSize">
+          <option value="1920x1080">가로 1920×1080 (Full HD)</option>
+          <option value="1280x720" selected>가로 1280×720 (HD, 가벼움)</option>
+          <option value="854x480">가로 854×480 (작게)</option>
+          <option value="3840x2160">가로 3840×2160 (4K, 무거움)</option>
+          <option value="1080x1920">세로 1080×1920 (쇼츠·릴스)</option>
+          <option value="720x1280">세로 720×1280</option>
+          <option value="1080x1080">정사각 1080×1080</option>
+          <option value="custom">직접 입력…</option>
+        </select>
+      </label>
+      <span class="row small" id="vidCustom" hidden>
+        <input id="vidW" type="number" min="16" max="3840" step="2" value="1600" style="width:80px" /> ×
+        <input id="vidH" type="number" min="16" max="2160" step="2" value="900" style="width:80px" />
+      </span>
+      <label class="row small">용도
+        <select id="vidMode">
+          <option value="review">🔎 검토용 — 아래 띠에 샷 번호·프레임 코드</option>
+          <option value="ai">🤖 AI용 — 글자 없는 그림 + 샷 목록·자막 파일</option>
+          <option value="both">🔎+🤖 둘 다 한 번에</option>
+          <option value="old">예전 방식 — 그림 위에 번호·자막</option>
+        </select>
+      </label>
+      <label class="small"><input id="vidSubs" type="checkbox" checked /> 대사 자막 넣기</label>
+      <label class="small"><input id="vidLabel" type="checkbox" checked /> 샷(컷) 번호 넣기</label>
+      <label class="small"><input id="vidSound" type="checkbox" checked /> 컷 사운드 넣기</label>
+      <p class="dim small" id="vidInfo"></p>
+    </div>
+    <div class="row wrap">
+      <button id="expShare" class="accent">📲 공유 (Claude·ChatGPT 앱 등)</button>
+      <button id="expSave">💾 파일로 저장</button>
+      <button id="expCopy">📋 메모 글만 복사</button>
+    </div>
+    <p id="expBg" class="dim small"></p>
+    <p id="expStatus" class="dim small"></p>
+    <div class="row end"><button id="expClose">닫기</button></div>
+  </dialog>
+
+  <!-- 더 보기 -->
+  <dialog id="dlgMenu">
+    <h3>더 보기</h3>
+    <label class="row small" title="화면 전체(글자·버튼·배치)를 같은 비율로 키우고 줄입니다. 이 기기에만 기억합니다. 단축키 Ctrl+Alt+= / Ctrl+Alt+− / Ctrl+Alt+0">🔎 화면 크기 <select id="mnScale"></select> <span class="dim">이 기기에만 · Ctrl+Alt+= / − / 0</span></label>
+    <div class="col">
+      <button id="mnSaveNew">💾 새 버전으로 저장 (Vxx+1)</button>
+      <button id="mnSaveFolder">📁 저장 폴더 바꾸기 (PC)</button>
+      <button id="mnClearMarks">✔ 모든 "고친 컷" 표시 지우기</button>
+      <button id="mnNew">📄 새로 만들기 (빈 장면)</button>
+      <button id="mnBackup">🕘 자동 백업에서 되살리기</button>
+      <button id="mnFit">🔍 화면에 맞추기 (0)</button>
+      <button id="mnScript">📜 대본에서 대사 채우기</button>
+      <button id="mnTake">🎬 생성 영상 한 번에 넣기 (파일 이름의 컷 번호로 · 판 쌓기)</button>
+      <button id="mnChars">🧸 캐릭터 기준 그림 (AI 묶음에 함께)</button>
+      <button id="mnVoice">🎙 음성 파일 한 번에 넣기 (파일 이름의 컷 번호로)</button>
+      <button id="mnBkDir">📁 폴더 자동 백업 (PC)</button>
+      <button id="mnSync">☁ 구글 드라이브 이어하기 (PC ↔ 탭)</button>
+    </div>
+    <p class="dim small" id="mnInfo"></p>
+    <div class="row end"><button id="mnClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgGuide">
+    <h3>👁 보기 가이드</h3>
+    <div class="col">
+      <b class="small">어니언 스킨 (앞뒤 컷을 옅게 겹쳐 보기)</b>
+      <label><input id="onOn" type="checkbox" /> <b>켜기</b></label>
+      <div class="row wrap">
+        <label><input id="onPrev" type="checkbox" /> 앞 컷 (빨강)</label>
+        <label><input id="onNext" type="checkbox" /> 뒤 컷 (초록)</label>
+      </div>
+      <label><input id="onShot" type="checkbox" /> 같은 샷의 패널끼리만</label>
+      <label class="row small">진하기 <input id="onAlpha" type="range" min="5" max="80" /> <span id="onAlphaV"></span></label>
+      <hr />
+      <b class="small">화면비 · 세이프 영역</b>
+      <label class="row">화면비 <select id="gdAspect">
+        <option value="">끔</option><option value="16:9">16:9 (TV·유튜브)</option><option value="1.85">1.85:1 (극장 비스타)</option><option value="2.39">2.39:1 (시네마스코프)</option>
+        <option value="4:3">4:3</option><option value="1:1">1:1</option><option value="4:5">4:5 (인스타)</option><option value="9:16">9:16 (쇼츠·릴스)</option>
+      </select></label>
+      <label><input id="gdSafe" type="checkbox" /> 세이프 영역 (액션 90% · 타이틀 80%)</label>
+      <label><input id="gdCenter" type="checkbox" /> 가운데 표시 · 3분할선</label>
+    </div>
+    <div class="row end"><button id="gdClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgRtCmp" class="wide">
+    <h3 id="rtcTitle">⇆ 전·후 비교</h3>
+    <div class="row wrap small">
+      <label><input type="radio" name="rtcMode" value="side" checked /> 나란히</label>
+      <label><input type="radio" name="rtcMode" value="wipe" /> 밀어 보기</label>
+      <select id="rtcRound"></select>
+      <input id="rtcWipe" type="range" min="0" max="100" value="50" style="flex:1" />
+    </div>
+    <div id="rtcWrap" class="rtc side">
+      <figure><figcaption id="rtcCapA">받은 칸</figcaption><img id="rtcA" alt="" /></figure>
+      <figure><figcaption>지금</figcaption><img id="rtcB" alt="" /></figure>
+    </div>
+    <div class="row end"><button id="rtcOk">✅ 확정으로</button><button id="rtcClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgScript" class="wide">
+    <h3>📜 대본에서 대사 채우기</h3>
+    <p class="dim small">대사집 형식: <code>컷 007-1 | 00:21.00 | 토끼 · 연기 지시</code> 다음 줄에 대사. 컷 번호(C007)가 같은 컷에 넣습니다. 한 컷에 대사가 여러 줄이면 이어 붙이고, 그 샷의 패널 수와 줄 수가 같으면 패널마다 하나씩 넣습니다.</p>
+    <div class="row wrap"><button id="scFile">📂 대본 파일 (.txt)</button><span class="dim small">또는 아래에 붙여 넣기</span></div>
+    <textarea id="scText" rows="10" style="width:100%" spellcheck="false"></textarea>
+    <div class="col small">
+      <label><input id="scSpeaker" type="checkbox" checked /> 대사 앞에 캐릭터 이름 붙이기 (토끼: …)</label>
+      <label><input id="scDir" type="checkbox" checked /> 연기 지시는 메모에 넣기 ([연기] …)</label>
+      <label><input id="scOver" type="checkbox" /> 이미 대사가 있는 컷도 바꾸기</label>
+    </div>
+    <p id="scPreview" class="small"></p>
+    <div class="row end"><button id="scApply" class="accent">채우기</button><button id="scClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgVoice">
+    <h3>🎙 음성 파일 한 번에 넣기</h3>
+    <p class="dim small">파일 이름의 컷 번호(C007, 컷007, 007-1 …)로 컷을 찾아 컷 사운드로 넣습니다. 한 컷에 여러 파일(007-1, 007-2)이면 첫 파일은 컷 사운드, 나머지는 그 컷 자리의 사운드 트랙에 차례로 놓습니다.</p>
+    <div class="col small">
+      <label><input id="voFit" type="checkbox" checked /> 음성보다 짧은 컷은 늘리기 (끝에 0.5초 여유)</label>
+      <label><input id="voReplace" type="checkbox" /> 이미 사운드가 있는 컷도 바꾸기</label>
+    </div>
+    <div class="row end"><button id="voPick" class="accent">🎙 음성 파일 고르기</button><button id="voClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgSheet" class="wide">
+    <h3>📄 PDF 쪽 나누기</h3>
+    <div class="row wrap small shbar">
+      <button id="shPrev" class="mini">◀</button><span id="shPage"></span><button id="shNext" class="mini">▶</button>
+      <select id="shMode" title="칸 나누는 방법 (모든 쪽에 같이 적용)">
+        <option value="auto">🔍 칸 자동 찾기</option>
+        <option value="grid">▦ 격자로 나누기</option>
+        <option value="page">▭ 쪽 전체 = 한 컷</option>
+      </select>
+      <span id="shGridOpts" class="row" hidden>줄 <input id="shRows" type="number" min="1" max="10" value="3" /> × 칸 <input id="shCols" type="number" min="1" max="10" value="2" /> 여백 <input id="shMargin" type="range" min="0" max="15" value="4" /></span>
+      <button id="shAll" class="mini" title="이 쪽 칸 모두 넣기/모두 빼기">이 쪽 모두 ☑/☐</button>
+      <label><input id="shMemo" type="checkbox" checked /> PDF 글자를 메모로</label>
+    </div>
+    <div class="shwrap"><canvas id="shCanvas"></canvas></div>
+    <p class="dim small">주황 칸이 컷이 됩니다(번호 순서). 칸을 누르면 넣기/빼기. 설정은 모든 쪽에 같이 적용되고, 쪽마다 칸을 눌러 고칠 수 있어요. 대사·지시 같은 글 칸은 처음부터 빠져 있습니다.</p>
+    <div class="row end"><span id="shTotal" class="grow small"></span><button id="shOk" class="accent">넣기</button><button id="shCancel">취소</button></div>
+  </dialog>
+
+  <dialog id="dlgTake">
+    <h3>🎬 생성 영상 한 번에 넣기</h3>
+    <p class="dim small">Higgsfield 등에서 만든 영상을 파일 이름의 컷 번호(C007_v1.mp4, 컷007_2.mp4, EP01_007.mp4 …)로 찾아 그 샷의 <b>판</b>으로 쌓습니다. 오른쪽 🎬 칸에서 판을 골라 깔고 확정하세요. 깔린 판은 영상 트랙 "🎬 생성 영상"에 놓이고 컷을 옮기면 따라옵니다.</p>
+    <p class="dim small">⬆ 업스케일: 작게 뽑은 판을 키운 파일은 이름 끝에 _up · _4k · _x2 · _1080 을 붙이면(예: C007_v1_up.mp4) 새 판을 만들지 않고 <b>원래 판을 바꿔 끼웁니다</b>.</p>
+    <div class="col small">
+      <label><input id="tkShow" type="checkbox" checked /> 새 판을 바로 타임라인에 깔기 (끄면 처음 판만 깔림)</label>
+      <label><input id="tkFit" type="checkbox" /> 컷 길이를 영상 길이에 맞추기 (늘이거나 줄임)</label>
+    </div>
+    <div class="row end"><button id="tkPick" class="accent">🎬 영상 파일 고르기</button><button id="tkClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgChars">
+    <h3>🧸 캐릭터 기준 그림</h3>
+    <p class="dim small">확정 캐릭터 그림을 넣어 두면 🤖 AI 영상용 컷 묶음에 함께 담깁니다. 컷의 대사·메모에 캐릭터 이름(예: 토끼)이 나오면 그 컷 프롬프트에 기준 그림 파일 이름을 적어 줍니다. 그림 파일 이름이 캐릭터 이름이 됩니다.</p>
+    <div id="chList" class="col"></div>
+    <div class="row end"><button id="chAdd" class="accent">＋ 그림 넣기</button><button id="chClose">닫기</button></div>
+    <input id="fileChars" type="file" accept="image/*" multiple hidden />
+  </dialog>
+
+  <dialog id="dlgBackup">
+    <h3>🕘 자동 백업</h3>
+    <p class="dim small">10분마다, 그리고 다른 작업으로 바꾸기 전에 바뀐 내용을 앱 안에 따로 저장합니다 (최근 4개).</p>
+    <div id="bkList" class="col"></div>
+    <div class="row end"><button id="bkNow">지금 백업</button><button id="bkClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgNew">
+    <h3>📄 새로 만들기</h3>
+    <label class="small">이름 (파일 이름 앞부분)<br /><input id="newName" spellcheck="false" style="width:100%" /></label>
+    <p class="small" style="margin-bottom:4px">장면 크기</p>
+    <div class="col small">
+      <label><input type="radio" name="newSize" value="1920x1080" checked /> 가로 16:9 (1920×1080)</label>
+      <label><input type="radio" name="newSize" value="1600x1200" /> 가로 4:3 (1600×1200)</label>
+      <label><input type="radio" name="newSize" value="1080x1920" /> 세로 9:16 (1080×1920)</label>
+      <label><input type="radio" name="newSize" value="1500x1500" /> 정사각 (1500×1500)</label>
+    </div>
+    <label class="small"><input id="newCount" type="number" min="1" max="200" value="1" style="width:70px" /> 컷으로 시작</label>
+    <div class="row end">
+      <button id="newCancel">취소</button>
+      <button id="newGo" class="primary">새로 만들기</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlgTakeCmp" class="wide">
+    <h3>▦ 판 나란히 보기 <span id="tcInfo" class="dim small"></span></h3>
+    <div id="tcGrid"></div>
+    <div class="row">
+      <button id="tcPlay" class="primary">▶ 같이 재생</button>
+      <input id="tcSeek" type="range" min="0" max="1000" value="0" class="grow" title="같이 앞뒤로" />
+      <label class="small"><input id="tcLoop" type="checkbox" checked /> 반복</label>
+      <button id="tcClose">닫기</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlgSync">
+    <h3>☁ 구글 드라이브 이어하기</h3>
+    <p class="small">PC와 탭이 <b>내 구글 드라이브</b>의 "콘티편집기_동기화" 폴더를 같이 씁니다. 한쪽에서 작업하면 올라가고, 다른 쪽에서 열면 받아서 이어 합니다. 같은 컷을 양쪽에서 고쳤으면 덮어쓰지 않고 둘 다 남깁니다.</p>
+    <p class="dim small">이 앱이 만든 파일만 볼 수 있는 권한(drive.file)만 씁니다. 드라이브의 다른 파일은 보지 않습니다.</p>
+    <div class="row wrap">
+      <button id="syConnect" class="primary">구글 연결</button>
+      <button id="syNow">지금 맞추기 (올리기·받기)</button>
+      <button id="syOff">연결 끊기</button>
+    </div>
+    <div class="row wrap"><button id="syList">📂 드라이브에서 프로젝트 열기</button></div>
+    <div id="syRemote" class="col small"></div>
+    <label class="small"><input id="syAuto" type="checkbox" /> 자동으로 올리기 (저장할 때마다) · 쉬는 동안 다른 기기 변경 받기</label>
+    <p id="syState" class="small"></p>
+    <details class="small"><summary>고급: 구글 클라이언트 ID (이미 넣어 두었으니 보통은 건드리지 않습니다)</summary>
+      <label class="col">클라이언트 ID <span class="dim">(비우면 기본 ID를 씁니다)</span>
+        <input id="syClient" type="text" placeholder="1234…apps.googleusercontent.com" /></label>
+      <p class="dim">다른 ID를 새로 만들 때만:</p>
+      <ol>
+        <li>console.cloud.google.com 에 내 구글 계정으로 들어가 새 프로젝트를 만듭니다 (이름 아무거나).</li>
+        <li>"API 및 서비스 → 라이브러리"에서 <b>Google Drive API</b>를 찾아 "사용"을 누릅니다.</li>
+        <li>"OAuth 동의 화면": 외부, 앱 이름 아무거나, 지원·개발자 이메일에 내 메일. "테스트 사용자"에 내 구글 계정을 넣습니다.</li>
+        <li>"사용자 인증 정보 → 만들기 → OAuth 클라이언트 ID": 유형 <b>웹 애플리케이션</b>, "승인된 자바스크립트 원본"에 <code id="syOrigin"></code> 를 넣고 만듭니다.</li>
+        <li>나온 클라이언트 ID(…apps.googleusercontent.com)를 위 칸에 붙여 넣고 "구글 연결". PC와 탭에 같은 ID를 넣습니다.</li>
+      </ol>
+    </details>
+    <div class="row end"><button id="syClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgPresets">
+    <h3>★ 자주 쓰는 펜</h3>
+    <p class="dim small">누르면 그 펜으로 바뀝니다 (붓·굵기·색·필압·펜 설정·곡선 정리 모두)</p>
+    <div id="presetList"></div>
+    <div class="row"><input id="presetName" type="text" placeholder="이름 (예: 밑그림용)" /><button id="presetAdd" class="primary">＋ 지금 펜 저장</button></div>
+    <div class="row end"><button id="presetClose">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgPenOpt">
+    <h3>⚙ 펜 설정</h3>
+    <label class="col small">시작을 가늘게 <span class="dim">(0 = 처음부터 같은 굵기)</span>
+      <span class="row"><input id="optTaperIn" type="range" min="0" max="100" /><b id="optTaperInV"></b></span></label>
+    <label class="col small">끝을 가늘게 <span class="dim">(펜을 떼면 적용)</span>
+      <span class="row"><input id="optTaperOut" type="range" min="0" max="100" /><b id="optTaperOutV"></b></span></label>
+    <label class="col small">손떨림 보정 <span class="dim">(0 = 손 움직임 그대로 · 올릴수록 부드럽게)</span>
+      <span class="row"><input id="optSmooth" type="range" min="0" max="10" /><b id="optSmoothV"></b></span></label>
+    <div class="row small">펜 끝
+      <label><input type="radio" name="penTip" value="round" /> ● 둥글게</label>
+      <label><input type="radio" name="penTip" value="square" /> ■ 네모나게</label>
+    </div>
+    <label class="small"><input id="optCurve" type="checkbox" /> <b>〰 곡선 정리</b> — 펜을 떼면 손떨림을 걷어 내고 웨이브·곡선을 매끈하게 (툴바 〰 버튼으로도 켜고 끔)</label>
+    <label class="col small">곡선 정리 세기 <span class="dim">(1 = 살짝 · 20 = 크게 단순하게 · 15 넘으면 작은 물결은 펴질 수 있음)</span>
+      <span class="row"><input id="optCurveK" type="range" min="1" max="20" /><b id="optCurveKV"></b></span></label>
+    <label class="col small">곡률 고르게 <span class="dim">(0 = 끔 · 올릴수록 둥글고 고르게 · 15 넘으면 작은 물결은 조금 납작해짐)</span>
+      <span class="row"><input id="optCurveFair" type="range" min="0" max="20" /><b id="optCurveFairV"></b></span></label>
+    <label class="col small">시작·끝 살리기 <span class="dim">(0 = 끝까지 정리 · 올릴수록 획의 시작·끝 모양(삐침·몰림)을 그린 그대로 길게 남기고 가운데만 정리)</span>
+      <span class="row"><input id="optCurveKeep" type="range" min="0" max="20" /><b id="optCurveKeepV"></b></span></label>
+    <label class="col small">꺾임 살리기 <span class="dim">(0 = 끔 · 숫자 3의 가운데처럼 꺾인 곳은 둥글게 뭉개지 않고 살림 · 올릴수록 덜 꺾인 곳까지)</span>
+      <span class="row"><input id="optCurveCorner" type="range" min="0" max="20" /><b id="optCurveCornerV"></b></span></label>
+    <label class="small"><input id="optShape" type="checkbox" /> <b>멈추면 모양 만들기</b> — 펜을 떼지 않고 잠깐 멈추면 직선·원·타원·세모·네모로 정리</label>
+    <p class="dim small">형광펜·연필·수채화는 시작·끝 굵기 대신 일정한 굵기로 그립니다.</p>
+    <div class="row end"><button id="optReset">기본값</button><button id="optClose" class="primary">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgPersp">
+    <h3>📐 투시 가이드</h3>
+    <label><input id="perspShow" type="checkbox" /> <b>가이드 보기</b></label>
+    <div class="row wrap">
+      <label><input type="radio" name="perspN" value="1" /> 1점 투시</label>
+      <label><input type="radio" name="perspN" value="2" /> 2점 투시</label>
+      <label><input type="radio" name="perspN" value="3" /> 3점 투시</label>
+    </div>
+    <label class="small"><input id="perspSnapIn" type="checkbox" /> <b>선을 소실점에 맞춰 그리기 (스냅)</b> — 긋기 시작한 방향에 가장 가까운 소실점(또는 수평·수직) 쪽으로 곧게</label>
+    <label class="col small">선 개수 <span class="row"><input id="perspRays" type="range" min="8" max="96" step="4" /><b id="perspRaysV"></b></span></label>
+    <p class="dim small">화면의 동그라미(1·2·3)를 끌어서 소실점을 옮깁니다. 2점·3점에서 1·2번을 위아래로 옮기면 지평선(주황 선)이 함께 움직입니다. 소실점은 컷마다 따로 기억되고, 가이드 선은 내보내기·영상에 나오지 않습니다. 소실점이 화면 밖에 있으면 두 손가락으로 축소하세요.</p>
+    <div class="row end"><button id="perspReset">이 컷 소실점 처음 위치로</button><button id="perspClose" class="primary">닫기</button></div>
+  </dialog>
+
+  <dialog id="dlgAsk">
+    <h3>지금 작업을 저장할까요?</h3>
+    <p id="askText" class="small"></p>
+    <p class="dim small">저장하지 않으면 지금 작업은 앱에서 사라집니다.</p>
+    <div class="row end">
+      <button id="askCancel">취소</button>
+      <button id="askDiscard">저장 안 함</button>
+      <button id="askSave" class="primary">💾 저장하고 계속</button>
+    </div>
+  </dialog>
+
+  <div id="player" hidden>
+    <canvas id="plCanvas" title="누르면 멈춤/재생"></canvas>
+    <div id="plSub" class="plsub" hidden></div>
+    <div class="plbar">
+      <button id="plPrev" title="이전 컷 (←)">⏮</button>
+      <button id="plPlay" title="재생/멈춤 (스페이스)">⏸</button>
+      <button id="plNext" title="다음 컷 (→)">⏭</button>
+      <input id="plSeek" type="range" min="0" max="1000" value="0" />
+      <label class="small"><input id="plSubOn" type="checkbox" checked /> 대사</label>
+      <label class="small"><input id="plLoop" type="checkbox" /> 반복</label>
+      <label class="small"><input id="plSound" type="checkbox" checked /> 소리</label>
+      <button id="plClose" title="닫기 (Esc)">✕ 닫기</button>
+      <div id="plInfo" class="plinfo"></div>
+    </div>
+  </div>
+
+  <div id="lassoBar" class="floatbar" hidden>
+    <span class="small">➰ 올가미:</span>
+    <button id="lsFlipX" title="좌우 뒤집기">⇋ 좌우</button>
+    <button id="lsFlipY" title="상하 뒤집기">⇅ 상하</button>
+    <button id="lsDel" title="떼어 낸 부분 지우기">🗑 지우기</button>
+    <button id="lsObj" title="떼어 낸 부분을 따로 움직이는 오브젝트로 (키 애니메이션용)">🧩 오브젝트로</button>
+    <button id="lsCancel" title="원래대로">취소</button>
+    <button id="lsOk" class="primary" title="여기에 놓기 (Enter)">✔ 확정</button>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busyText">처리 중…</span></div>
+
+  <input id="fileImages" type="file" accept="image/*,.pdf,application/pdf,audio/*,video/*,.mp3,.wav,.m4a,.mp4,.mov,.webm" multiple hidden />
+  <input id="filePdf" type="file" accept=".pdf,application/pdf" multiple hidden />
+  <input id="fileTake" type="file" accept="video/*,.mp4,.mov,.webm,.m4v" multiple hidden />
+  <input id="fileRetake" type="file" accept=".pdf,application/pdf" multiple hidden />
+  <input id="fileScript" type="file" accept=".txt,.md,text/plain" hidden />
+  <input id="fileVoice" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac" multiple hidden />
+  <input id="fileInsert" type="file" accept="image/*" multiple hidden />
+  <input id="fileSound" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac" hidden />
+  <input id="fileProject" type="file" accept=".ddsb,.zip,application/zip,application/octet-stream" hidden />
+</body>
+</html>
