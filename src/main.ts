@@ -5,6 +5,7 @@ import { Editor, type Tool, type ViewMode, type ShapeKind, type MirrorMode } fro
 import { RichField, shiftSpans } from './richtext';
 import { TextOverlay } from './overlay';
 import { DocsWindow } from './docs';
+import { chain, logEvent, setLogSink } from './editlog';
 import * as st from './storage';
 import { guessProjectName, pickLatest } from './importer';
 import { compositeCut, type Bg } from './render';
@@ -94,7 +95,7 @@ const current = (): Cut | null => project.cuts.find((c) => c.id === project.curr
 /* ================= 저장 안 한 변경 확인 ================= */
 /** 프로젝트 내용을 짧게 요약한 서명. 파일로 저장·열기 직후의 서명과 다르면 "저장 안 한 변경"이 있다 */
 function projectSig(p: Project): string {
-  return JSON.stringify([p.docs || 0, p.name, p.fps, !!p.freePic, p.bgm?.size ?? 0, p.bgmVol, p.mute, p.atracks, p.vtracks, p.tnames, (p.clips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.vol]), (p.vclips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.x, k.y, k.w, k.opacity, k.audio]), p.cuts.map((c) => [
+  return JSON.stringify([p.docs || 0, (p.log || []).length, p.name, p.fps, !!p.freePic, p.bgm?.size ?? 0, p.bgmVol, p.mute, p.atracks, p.vtracks, p.tnames, (p.clips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.vol]), (p.vclips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.x, k.y, k.w, k.opacity, k.audio]), p.cuts.map((c) => [
     c.id, c.no, c.memo, c.dialogue, c.tc || 0, c.duration, c.gap || 0, c.gapOff || 0, c.modified, c.persp, c.cam, c.tin, c.tout, c.status, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.sound?.size ?? 0, c.baseVisible,
     c.layers.map((l) => [l.id, l.visible, l.opacity, l.kind === 'draw' ? [l.blob?.size ?? 0, l.rev !== l.savedRev]
       : l.kind === 'image' ? [l.x, l.y, l.w, l.h, l.rot, l.con || 0] : l.items]),
@@ -544,6 +545,20 @@ function setCutText(kind: 'd' | 'm', text: string, spans: import('./model').Colo
   else overlay.refresh();
 }
 overlay.onEdit = (k, t, sp) => setCutText(k, t, sp, 'ovl');
+/* ================= 수정 기록 (저작권 증빙) ================= */
+let logChain: Promise<void> = Promise.resolve();
+setLogSink((e) => {
+  const p = project;
+  if (!p.log) p.log = [];
+  p.log.push(e);
+  logChain = logChain.then(async () => { const prev = p.log!.length > 1 ? p.log![p.log!.indexOf(e) - 1]?.h || '' : ''; e.h = await chain(prev, e); }).catch(() => {});
+  scheduleSave();
+});
+{
+  const tagNow = () => { const c = current(); return c ? c.tag || c.no : null; };
+  cutDia.logKey = overlay.dia.logKey = () => (tagNow() ? `컷 ${tagNow()} 대사` : null);
+  cutMemo.logKey = overlay.memo.logKey = () => (tagNow() ? `컷 ${tagNow()} 메모` : null);
+}
 overlay.buildBar((m, ms) => toast(m, ms));
 const docsWin = new DocsWindow({
   project: () => project,
@@ -4634,6 +4649,7 @@ $('scApply').addEventListener('click', () => {
   }
   if (!n) { toast('바꾼 컷이 없습니다 (이미 대사가 있는 컷은 건너뜀)'); return; }
   precord(b, '대본 대사 채우기');
+  logEvent({ where: '컷 대사 (여러 컷)', note: `대사집에서 대사 채우기: ${n}컷 (불러온 글)` });
   dlgScript.close();
   fillCutInfo();
   renderCuts();

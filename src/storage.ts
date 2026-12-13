@@ -82,7 +82,7 @@ export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
       format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, fps: p.fps, currentCutId: p.currentCutId,
       bgm: ref('project.bgm', p.bgm), bgmName: p.bgmName, bgmVol: p.bgmVol, mute: p.mute, atracks: p.atracks,
       clips: (p.clips || []).map((k) => ({ id: k.id, blob: ref('clip.' + k.id, k.blob), name: k.name, start: k.start, track: k.track, offset: k.offset, len: k.len, vol: k.vol, ...(k.fromCut ? { fromCut: true } : {}) })),
-      vtracks: p.vtracks, tnames: p.tnames || {}, duration: p.duration || 0, inPoint: p.inPoint || 0, ...(p.freePic ? { freePic: true } : {}), ...(p.docs?.length ? { docs: p.docs } : {}),
+      vtracks: p.vtracks, tnames: p.tnames || {}, duration: p.duration || 0, inPoint: p.inPoint || 0, ...(p.freePic ? { freePic: true } : {}), ...(p.docs?.length ? { docs: p.docs } : {}), ...(p.log?.length ? { log: p.log } : {}),
       chars: (p.chars || []).map((x) => ({ id: x.id, name: x.name, blob: ref('char.' + x.id, x.blob) })),
       vclips: (p.vclips || []).map((k) => ({ ...k, blob: ref(tkKey.get(k.blob) || 'vclip.' + k.id, k.blob) })),
       cuts,
@@ -141,6 +141,7 @@ export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Pro
     duration: Math.max(0, +j.duration || 0),
     inPoint: Math.max(0, +j.inPoint || 0),
     freePic: !!j.freePic,
+    log: Array.isArray(j.log) ? j.log.filter((e: any) => e && typeof e.t === 'string' && typeof e.where === 'string') : [],
     docs: (Array.isArray(j.docs) ? j.docs : []).filter((d: any) => d && typeof d.text === 'string').map((d: any) => ({
       id: String(d.id || Math.random().toString(36).slice(2)), kind: ['script', 'lyrics', 'note'].includes(d.kind) ? d.kind : 'note',
       title: String(d.title || '문서'), text: d.text, colors: spansOk(d.colors), ...(d.link ? { link: true } : {}),

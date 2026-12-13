@@ -1,8 +1,10 @@
 // 📜 대본집 · 가사지: 프로젝트(.ddsb) 안에 함께 넣어 두고 고치는 글 문서
 import { uid, type Project, type TextDoc } from './model';
-import { RichField, shiftSpans } from './richtext';
+import { RichField, shiftSpans, colorStrip } from './richtext';
 import { applyLinked, headOf, linkedText } from './doclink';
 import type { Cut } from './model';
+import { logEvent, logMarkdown } from './editlog';
+import { logPdf } from './logpdf';
 
 const KIND_LABEL: Record<TextDoc['kind'], string> = { script: '📜 대본집', lyrics: '🎵 가사지', note: '📝 메모' };
 
@@ -23,6 +25,7 @@ export class DocsWindow {
   private title: HTMLInputElement;
   private jump: HTMLButtonElement;
   private info: HTMLSpanElement;
+  private touched = new Set<string>();
 
   constructor(private host: DocsHost) {
     const w = document.createElement('div');
@@ -31,6 +34,7 @@ export class DocsWindow {
     w.innerHTML = `
       <div class="dw-head" title="끌어서 옮기기">
         <b>📜 대본 · 가사</b><span class="grow"></span>
+        <button class="mini" data-a="log" title="수정 기록(언제·어디를·무엇으로 고쳤는지)을 PDF(제출·인쇄용)와 .md(원본)로 내보내기 — 저작권 증빙용">🧾 수정 기록</button>
         <button class="mini" data-a="fs" title="글자 작게">가−</button>
         <button class="mini" data-a="fl" title="글자 크게">가+</button>
         <button class="mini" data-a="close" title="닫기">✕</button>
@@ -46,9 +50,10 @@ export class DocsWindow {
         <span class="grow"></span>
         <button class="mini primary" data-a="jump" hidden></button>
       </div>
+      <div class="row dw-colors"></div>
       <div class="dw-banner" hidden><span>이 문서는 컷과 <b>연동되어 있지 않아요</b>. 연동하면 문서와 컷 대사·메모가 서로 같이 바뀝니다.</span><button class="mini primary" data-a="link">🔗 지금 연동하기</button></div>
       <div class="dw-body"></div>
-      <div class="dw-foot small dim"><span class="dw-info"></span><span class="grow"></span>글자를 끌어 고르면 색 막대 · 컷 번호(C012) 줄을 누르면 ▶ 보기</div>
+      <div class="dw-foot small dim"><span class="dw-info"></span><span class="grow"></span>위 색을 먼저 고르면 그 색으로 써져요 · 글자를 고르고 색을 누르면 그 글자만 · 컷 번호(C012) 줄을 누르면 ▶ 보기</div>
       <div class="dw-grip" title="끌어서 창 크기 바꾸기"></div>`;
     document.body.append(w);
     this.win = w;
@@ -59,18 +64,22 @@ export class DocsWindow {
     const body = document.createElement('div');
     w.querySelector('.dw-body')!.append(body);
     this.field = new RichField(body, '여기에 대본·가사를 적으세요');
+    w.querySelector('.dw-colors')!.append(colorStrip(this.field));
     this.field.onChange = (t, sp) => {
       const d = this.cur;
       if (!d) return;
       d.text = t; d.colors = sp;
       if (d.link && d.kind !== 'note') {
         const ch = applyLinked(this.host.project(), d.kind, t, sp);
-        if (ch.length) this.host.cutsEdited(ch);
+        if (ch.length) { this.host.cutsEdited(ch); for (const c of ch) this.touched.add(c.tag || c.no); }
       }
       this.host.changed();
       this.updInfo();
     };
     this.field.onBlur = () => this.syncFromCuts();
+    const label = () => (this.cur ? `${KIND_LABEL[this.cur.kind].split(' ')[1]} 「${this.cur.title}」${this.cur.link ? ' (🔗 연동)' : ''}` : null);
+    this.field.logKey = label;
+    this.field.logExtra = () => { const c = [...this.touched]; this.touched.clear(); return c.length ? { cuts: c } : {}; };
     this.title.addEventListener('input', () => { if (this.cur) { this.cur.title = this.title.value; this.renderTabs(); this.host.changed(); } });
     w.addEventListener('click', (e) => {
       const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
@@ -177,6 +186,7 @@ export class DocsWindow {
       d.text = g.text; d.colors = g.colors;
     }
     this.docs().push(d);
+    logEvent({ where: `${base} 「${d.title}」`, note: d.link ? '새 문서 만듦 (컷과 연동)' : '새 문서 만듦' });
     this.host.changed();
     return d;
   }
@@ -184,7 +194,7 @@ export class DocsWindow {
   private updInfo() {
     const t = this.cur?.text || '';
     const n = t.replace(/\s/g, '').length;
-    this.info.textContent = this.cur ? `${t ? t.split('\n').length : 0}줄 · ${n.toLocaleString()}자 (공백 빼고)` : '';
+    this.info.textContent = (this.cur ? `${t ? t.split('\n').length : 0}줄 · ${n.toLocaleString()}자 (공백 빼고) · ` : '') + `🧾 기록 ${(this.host.project().log || []).length}건`;
   }
 
   /** 커서가 있는 줄의 컷 번호 */
@@ -217,6 +227,29 @@ export class DocsWindow {
       const no = this.jump.dataset.no || '';
       if (!this.host.gotoCut(no)) this.host.toast(`${no} 컷이 없습니다`);
     } else if (a === 'import') this.importFile();
+    else if (a === 'log') {
+      this.field.flushLog();
+      const p = this.host.project();
+      const log = p.log || [];
+      if (!log.length) { this.host.toast('아직 수정 기록이 없습니다'); return; }
+      const md = new File([logMarkdown(p.name, log)], `${p.name}_수정기록_${new Date().toISOString().slice(0, 10)}.md`, { type: 'text/markdown' });
+      this.host.toast('🧾 수정 기록 PDF 만드는 중…', 1500);
+      const pdf = await logPdf(p.name, log);
+      const files = [pdf, md];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const nav = navigator as any;
+      if (nav.canShare?.({ files }) && matchMedia('(pointer: coarse)').matches) {
+        try { await nav.share({ files, title: pdf.name }); return; } catch { /* 취소 → 저장 */ }
+      }
+      for (const f of files) {
+        const u = URL.createObjectURL(f);
+        const l = document.createElement('a');
+        l.href = u; l.download = f.name; l.click();
+        setTimeout(() => URL.revokeObjectURL(u), 3000);
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      this.host.toast(`🧾 수정 기록 ${log.length}건을 PDF·md로 내보냈습니다`, 2000);
+    }
     else if (!d) return;
     else if (a === 'export') {
       const blob = new Blob([d.text], { type: 'text/markdown' });
@@ -238,6 +271,7 @@ export class DocsWindow {
       if (d.link) {
         d.link = false;
         this.host.toast('연동을 껐습니다. 이제 이 문서는 따로 고쳐집니다', 2200);
+        logEvent({ where: `「${d.title}」`, note: '컷 연동 끔' });
       } else {
         if (d.text.trim() && !confirm(`이 문서를 컷 대사·메모와 연동할까요?\n지금 글은 컷 대사·메모로 다시 만들어집니다 (색·추가 글은 사라짐).\n이후로는 문서와 컷이 서로 같이 바뀝니다.`)) return;
         d.link = true;
@@ -245,6 +279,7 @@ export class DocsWindow {
         d.text = g.text; d.colors = g.colors;
         this.field.set(d.text, d.colors);
         this.host.toast('🔗 연동했습니다. 문서에서 고치면 컷 대사·메모도 바뀝니다', 2500);
+        logEvent({ where: `「${d.title}」`, note: '컷 연동 켬 (문서를 컷 대사·메모로 다시 만듦)' });
       }
       this.renderTabs();
       this.updLinkBtn();
@@ -253,6 +288,7 @@ export class DocsWindow {
       if (!confirm(`"${d.title}" 문서를 지울까요?`)) return;
       const ds = this.docs();
       ds.splice(ds.indexOf(d), 1);
+      logEvent({ where: `「${d.title}」`, note: `문서 지움 (${d.text.length}자)` });
       this.host.changed();
       this.select(ds[0] || null);
     }
@@ -282,6 +318,7 @@ export class DocsWindow {
         this.select(d);
       }
       this.host.toast(`📥 ${f.name} 불러옴`, 1500);
+      logEvent({ where: `「${title}」`, note: `파일 불러옴: ${f.name} (${text.length}자, 사람이 쓴 글이 아닐 수 있음)` });
     });
     inp.click();
   }

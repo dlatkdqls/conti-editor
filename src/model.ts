@@ -345,6 +345,8 @@ export interface Project {
   freePic?: boolean;
   /** 대본집·가사지 같은 글 문서 */
   docs?: TextDoc[];
+  /** 수정 기록 (저작권 증빙용, 덧붙이기만) */
+  log?: import('./editlog').LogEntry[];
 }
 
 /** 영상 클립: 화면 안 위치는 가운데(x,y)와 폭(w) 비율(0~1), 높이는 영상 비율대로 */

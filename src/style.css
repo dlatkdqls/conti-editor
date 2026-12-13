@@ -472,3 +472,18 @@ body.narrow #side { max-width: 92vw; padding-left: 18px; }
 #docsWin .dw-banner[hidden] { display: none; }
 #docsWin .dw-banner span { flex: 1; }
 #docsWin .dw-tools [data-a="link"].on { border-color: #2fbf71; color: #2fbf71; }
+#colorBar { align-items: center; }
+#colorBar .cbl { font-size: 12px; color: #bbb; padding: 0 4px; white-space: nowrap; }
+#colorBar .cb.cur { outline: 3px solid #fff; outline-offset: 1px; }
+#colorBar .cb:not(.sw) { border-radius: 14px; padding: 0 8px; font-size: 13px; }
+
+/* 대본·가사 창: 늘 보이는 글자 색 줄 */
+#docsWin .dw-colors { padding: 0 8px 6px; }
+.cstrip { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cstrip .cbl { font-size: 12px; opacity: .75; margin-right: 2px; }
+.cstrip .cb { min-width: 26px; height: 26px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); padding: 0 6px; cursor: pointer; font-size: 12px; color: inherit; background: transparent; }
+.cstrip .cb.sw { width: 26px; padding: 0; }
+.cstrip .cb:not(.sw) { border-radius: 13px; }
+.cstrip .cb.cur { border-color: #fff; box-shadow: 0 0 0 2px #4a9eff; }
+.cstrip .cb.sw { width: 26px !important; min-width: 26px !important; height: 26px !important; flex: none; box-sizing: border-box; }
+#docsWin .cstrip .cb { min-height: 26px !important; height: 26px !important; padding-top: 0 !important; padding-bottom: 0 !important; line-height: 22px; }
