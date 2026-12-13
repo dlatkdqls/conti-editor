@@ -548,7 +548,12 @@ export class Editor {
     }
     this.paintCompare();
     this.ev.zoom(Math.round(this.scale * 100));
+    this.onPaint?.();
   }
+  /** 화면을 다시 그릴 때마다 (그림 위 글자 칸 자리 맞추기용) */
+  onPaint: (() => void) | null = null;
+  /** 컷 좌표 → 캔버스 영역 화면 좌표 변환 (배율·회전·이동) */
+  viewMatrix() { return { scale: this.scale, rot: this.rot, ox: this.ox, oy: this.oy }; }
 
   private paintCompare() {
     if (this.compare !== 'side') return;

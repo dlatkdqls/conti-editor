@@ -2,6 +2,9 @@ import { UI_SCALES, setUiScale, uiScale } from './uiscale'; // 가장 먼저 (�
 import './style.css';
 import { cutOrder, newBlankProject, newCut, newProject, nextCutNo, relabel, shotOf, STATUS_LABEL, uid, verTag, camPreset, camTimes, CAM_MOVES, transText, type Cam, type CamMove, type Cut, type CutStatus, type Project, type Trans, type AudioClip, type VideoClip, type ImageLayer, type Layer, type Take } from './model';
 import { Editor, type Tool, type ViewMode, type ShapeKind, type MirrorMode } from './editor';
+import { RichField, shiftSpans } from './richtext';
+import { TextOverlay } from './overlay';
+import { DocsWindow } from './docs';
 import * as st from './storage';
 import { guessProjectName, pickLatest } from './importer';
 import { compositeCut, type Bg } from './render';
@@ -91,8 +94,8 @@ const current = (): Cut | null => project.cuts.find((c) => c.id === project.curr
 /* ================= 저장 안 한 변경 확인 ================= */
 /** 프로젝트 내용을 짧게 요약한 서명. 파일로 저장·열기 직후의 서명과 다르면 "저장 안 한 변경"이 있다 */
 function projectSig(p: Project): string {
-  return JSON.stringify([p.name, p.fps, !!p.freePic, p.bgm?.size ?? 0, p.bgmVol, p.mute, p.atracks, p.vtracks, p.tnames, (p.clips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.vol]), (p.vclips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.x, k.y, k.w, k.opacity, k.audio]), p.cuts.map((c) => [
-    c.id, c.no, c.memo, c.dialogue, c.duration, c.gap || 0, c.gapOff || 0, c.modified, c.persp, c.cam, c.tin, c.tout, c.status, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.sound?.size ?? 0, c.baseVisible,
+  return JSON.stringify([p.docs || 0, p.name, p.fps, !!p.freePic, p.bgm?.size ?? 0, p.bgmVol, p.mute, p.atracks, p.vtracks, p.tnames, (p.clips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.vol]), (p.vclips || []).map((k) => [k.id, k.blob.size, k.start, k.track, k.offset, k.len, k.x, k.y, k.w, k.opacity, k.audio]), p.cuts.map((c) => [
+    c.id, c.no, c.memo, c.dialogue, c.tc || 0, c.duration, c.gap || 0, c.gapOff || 0, c.modified, c.persp, c.cam, c.tin, c.tout, c.status, c.w, c.h, c.base?.size ?? 0, c.ref?.size ?? 0, c.sound?.size ?? 0, c.baseVisible,
     c.layers.map((l) => [l.id, l.visible, l.opacity, l.kind === 'draw' ? [l.blob?.size ?? 0, l.rev !== l.savedRev]
       : l.kind === 'image' ? [l.x, l.y, l.w, l.h, l.rot, l.con || 0] : l.items]),
   ])]);
@@ -127,7 +130,7 @@ async function confirmLeave(): Promise<boolean> {
 
 /* ================= 컷 단위 되돌리기 (추가·삭제·순서·시간·사운드·상태·카메라·음악) ================= */
 interface CutMeta { takes?: Take[]; take?: string; takeOk?: boolean; no: string; duration: number; gap?: number; gapOff?: number; sound: Blob | null; soundName: string; status: CutStatus; cam: Cam | null; modified: boolean; tin: Trans | null; tout: Trans | null }
-interface PSnap { tnames: Record<string, string>; mute: string; texts?: Map<Cut, { d: string; m: string }>; cuts: Cut[]; meta: Map<Cut, CutMeta>; cur: string; bgm: Blob | null; bgmName: string; bgmVol: number; clips: AudioClip[]; atracks: number; vclips: VideoClip[]; vtracks: number; freePic: boolean }
+interface PSnap { tnames: Record<string, string>; mute: string; texts?: Map<Cut, { d: string; m: string; tc?: Cut['tc'] }>; cuts: Cut[]; meta: Map<Cut, CutMeta>; cur: string; bgm: Blob | null; bgmName: string; bgmVol: number; clips: AudioClip[]; atracks: number; vclips: VideoClip[]; vtracks: number; freePic: boolean }
 type PEntry = { at: number; label: string; before: PSnap; after: PSnap };
 let pUndo: PEntry[] = [];
 let pRedo: PEntry[] = [];
@@ -136,7 +139,7 @@ const cloneCam = (c: Cam | null): Cam | null => (c ? JSON.parse(JSON.stringify(c
 function psnap(texts = false): PSnap {
   const meta = new Map<Cut, CutMeta>();
   for (const c of project.cuts) meta.set(c, { takes: c.takes?.slice(), take: c.take, takeOk: c.takeOk, no: c.no, duration: c.duration, gap: c.gap, gapOff: c.gapOff, sound: c.sound, soundName: c.soundName, status: c.status, cam: cloneCam(c.cam), modified: c.modified, tin: c.tin ? { ...c.tin } : null, tout: c.tout ? { ...c.tout } : null });
-  return { tnames: { ...(project.tnames || {}) }, mute: JSON.stringify(project.mute || {}), texts: texts ? new Map(project.cuts.map((c) => [c, { d: c.dialogue, m: c.memo }])) : undefined, cuts: project.cuts.slice(), meta, cur: project.currentCutId, bgm: project.bgm, bgmName: project.bgmName, bgmVol: project.bgmVol, clips: (project.clips || []).map((k) => ({ ...k })), atracks: project.atracks || 2, vclips: (project.vclips || []).map((k) => ({ ...k })), vtracks: project.vtracks || 1, freePic: !!project.freePic };
+  return { tnames: { ...(project.tnames || {}) }, mute: JSON.stringify(project.mute || {}), texts: texts ? new Map(project.cuts.map((c) => [c, { d: c.dialogue, m: c.memo, tc: c.tc }])) : undefined, cuts: project.cuts.slice(), meta, cur: project.currentCutId, bgm: project.bgm, bgmName: project.bgmName, bgmVol: project.bgmVol, clips: (project.clips || []).map((k) => ({ ...k })), atracks: project.atracks || 2, vclips: (project.vclips || []).map((k) => ({ ...k })), vtracks: project.vtracks || 1, freePic: !!project.freePic };
 }
 function precord(before: PSnap, label: string) {
   pUndo.push({ at: Date.now(), label, before, after: psnap(!!before.texts) });
@@ -151,7 +154,7 @@ async function prestore(s: PSnap) {
   project.cuts = s.cuts.slice();
   project.tnames = { ...s.tnames };
   project.mute = JSON.parse(s.mute);
-  if (s.texts) for (const [c, t] of s.texts) { c.dialogue = t.d; c.memo = t.m; }
+  if (s.texts) for (const [c, t] of s.texts) { c.dialogue = t.d; c.memo = t.m; c.tc = t.tc; }
   for (const [c, m] of s.meta) { if (!m.gap) delete c.gap; if (!m.gapOff) delete c.gapOff; }
   for (const [c, m] of s.meta) Object.assign(c, { ...m, cam: cloneCam(m.cam), tin: m.tin ? { ...m.tin } : null, tout: m.tout ? { ...m.tout } : null });
   project.bgm = s.bgm; project.bgmName = s.bgmName; project.bgmVol = s.bgmVol;
@@ -434,7 +437,7 @@ async function addBlankCut() {
 /** 컷 복사본 (그림·레이어까지) */
 function cloneCut(s: Cut, no: string): Cut {
   const c: Cut = {
-    ...s, id: uid(), no, tag: no, thumbUrl: '', modified: true, persp: s.persp ? JSON.parse(JSON.stringify(s.persp)) : null, cam: cloneCam(s.cam),
+    ...s, id: uid(), no, tag: no, thumbUrl: '', modified: true, persp: s.persp ? JSON.parse(JSON.stringify(s.persp)) : null, cam: cloneCam(s.cam), tc: s.tc ? JSON.parse(JSON.stringify(s.tc)) : undefined,
     layers: s.layers.map((l) => (l.kind === 'draw'
       ? { ...l, id: uid(), canvas: null, rev: 0, savedRev: 0 }
       : l.kind === 'image' ? { ...l, id: uid() }
@@ -520,17 +523,42 @@ async function deleteCurrentCut() {
 
 /* ================= 컷 정보 ================= */
 const cutNo = $<HTMLInputElement>('cutNo'), cutDur = $<HTMLInputElement>('cutDur');
-const cutDia = $<HTMLTextAreaElement>('cutDialogue'), cutMemo = $<HTMLTextAreaElement>('cutMemo');
+const cutDia = new RichField($<HTMLDivElement>('cutDialogue'), '대사'), cutMemo = new RichField($<HTMLDivElement>('cutMemo'), '메모 (고칠 점)');
+/* ================= 그림 위 글 (샷 번호·대사·메모) ================= */
+const overlay = new TextOverlay($('canvasWrap'), $('view') as HTMLCanvasElement, editor);
+editor.onPaint = () => overlay.place();
+/** 대사(d)·메모(m)를 고쳤을 때: 컷에 넣고 다른 쪽 칸에도 보여 준다 */
+function setCutText(kind: 'd' | 'm', text: string, spans: import('./model').ColorSpan[], from: 'side' | 'ovl') {
+  const c = current();
+  if (!c) return;
+  if (kind === 'd') c.dialogue = text; else c.memo = text;
+  c.tc = { ...(c.tc || {}), [kind]: spans };
+  c.modified = true; cutMod.checked = true;
+  renderCutMeta();
+  scheduleSave();
+  if (from === 'ovl') (kind === 'd' ? cutDia : cutMemo).set(text, spans);
+  else overlay.refresh();
+}
+overlay.onEdit = (k, t, sp) => setCutText(k, t, sp, 'ovl');
+overlay.buildBar((m, ms) => toast(m, ms));
+const docsWin = new DocsWindow({
+  project: () => project,
+  changed: () => scheduleSave(),
+  gotoCut: (no) => { const c = project.cuts.find((x) => x.no.toUpperCase() === no.toUpperCase()) || project.cuts.find((x) => x.no.toUpperCase().startsWith(no.toUpperCase())); if (!c) return false; selectCut(c.id); return true; },
+  toast: (m, ms) => toast(m, ms),
+});
 const cutMod = $<HTMLInputElement>('cutModified');
 function fillCutInfo() {
   const c = current();
   renderTakes();
-  for (const el of [cutNo, cutDur, cutDia, cutMemo, cutMod]) el.disabled = !c;
+  for (const el of [cutNo, cutDur, cutMod]) el.disabled = !c;
+  cutDia.disabled = cutMemo.disabled = !c;
   cutNo.value = c?.no || '';
   cutDur.value = c ? String(round3(c.duration)) : '';
   fillFrames();
-  cutDia.value = c?.dialogue || '';
-  cutMemo.value = c?.memo || '';
+  cutDia.set(c?.dialogue || '', c?.tc?.d);
+  cutMemo.set(c?.memo || '', c?.tc?.m);
+  overlay.show(c || null);
   cutMod.checked = !!c?.modified;
   $<HTMLInputElement>('baseVisible').checked = c ? c.baseVisible : true;
   const cs = $<HTMLSelectElement>('cutStatus');
@@ -1144,8 +1172,8 @@ $('btnPlay').addEventListener('click', () => {
   stopPreview();
   player.open(project, project.cuts, current(), exportBg(), fpsOf(), (c) => { if (c) selectCut(c.id); });
 });
-cutDia.addEventListener('input', onInfo((c) => { c.dialogue = cutDia.value; }));
-cutMemo.addEventListener('input', onInfo((c) => { c.memo = cutMemo.value; }));
+cutDia.onChange = (t, sp) => setCutText('d', t, sp, 'side');
+cutMemo.onChange = (t, sp) => setCutText('m', t, sp, 'side');
 cutMod.addEventListener('change', onInfo((c) => { c.modified = cutMod.checked; }, false));
 $<HTMLInputElement>('baseVisible').addEventListener('change', (e) => {
   const c = current();
@@ -1319,6 +1347,7 @@ function setTool(t: Tool) {
   if (t === 'camera') unfold('cam');
   editor.render();
   editor.tool = t;
+  overlay.setInteractive(t === 'select' || t === 'text' || t === 'hand');
   if (t !== 'picker' && t !== 'camera') lastTool = t;
   if (t === 'camera') { editor.ensureCam(); layoutTimeline(); }
   document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
@@ -4259,7 +4288,7 @@ $('mnFit').addEventListener('click', () => { dlgMenu.close(); editor.fit(); });
 /* ================= 단축키 ================= */
 const typing = () => {
   const a = document.activeElement as HTMLElement | null;
-  return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'color'].includes((a as HTMLInputElement).type)));
+  return !!a && (a.isContentEditable || a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'color'].includes((a as HTMLInputElement).type)));
 };
 window.addEventListener('keydown', (e) => {
   if (!$('player').hidden) return;
@@ -4285,6 +4314,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'l') setTool('lasso');
   else if (k === 'c') setTool(editor.tool === 'camera' ? lastTool : 'camera');
   else if (k === 'm') toggleFlip();
+  else if (k === 'd') overlay.toggle();
   else if (k === 'k') $('keyAdd').click();
   else if (k === 's') keyAtHead();
   else if (k === 'x' && !tl.hidden) splitAtHead();
@@ -4324,6 +4354,7 @@ async function setProject(p: Project) {
   renderBgm();
   renderCuts();
   fillCutInfo();
+  docsWin.reload();
   const first = current() || p.cuts[0];
   project.currentCutId = '';
   if (first) await selectCut(first.id);
@@ -4380,6 +4411,31 @@ function setupSplit(bar: HTMLElement, target: HTMLElement, key: string, axis: 'x
 }
 setupSplit($('splitL'), $('cutlist'), 'lay.cutlist', 'x', 1, 90, () => window.innerWidth * 0.45);
 setupSplit($('splitR'), $('side'), 'lay.side', 'x', -1, 200, () => window.innerWidth * 0.5);
+// 탭(좁은 화면)에서는 칸이 그림 위에 뜨므로 칸 왼쪽 끝 손잡이로
+setupSplit($('sideGrip'), $('side'), 'lay.side', 'x', -1, 220, () => window.innerWidth * (document.body.classList.contains('narrow') ? 0.92 : 0.5));
+/* 대사·메모 칸 높이 (아래 손잡이를 끌어서) */
+document.querySelectorAll<HTMLElement>('.fgrip').forEach((g) => {
+  const box = $(g.dataset.for!);
+  const key = 'fh.' + g.dataset.for;
+  const sv = +(localStorage.getItem(key) || 0);
+  if (sv) box.style.height = sv + 'px';
+  g.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { g.setPointerCapture(e.pointerId); } catch { /* 합성 */ }
+    g.classList.add('on');
+    const h0 = box.getBoundingClientRect().height, y0 = e.clientY;
+    const mv = (ev: PointerEvent) => { const h = Math.round(Math.max(40, Math.min(window.innerHeight * 0.85, h0 + ev.clientY - y0))); box.style.height = h + 'px'; localStorage.setItem(key, String(h)); };
+    const up = () => { g.classList.remove('on'); g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); };
+    g.addEventListener('pointermove', mv);
+    g.addEventListener('pointerup', up);
+    g.addEventListener('pointercancel', up);
+  });
+  g.addEventListener('dblclick', () => { localStorage.removeItem(key); box.style.height = ''; });
+});
+$('btnDocs').addEventListener('click', () => docsWin.toggle());
+new MutationObserver(() => $('btnDocs').classList.toggle('on', !docsWin.win.hidden)).observe(docsWin.win, { attributes: true, attributeFilter: ['hidden'] });
+$('ovlDiaGo').addEventListener('click', () => overlay.focus('d'));
+$('ovlMemoGo').addEventListener('click', () => overlay.focus('m'));
 setupSplit($('splitT'), tl, 'lay.timeline', 'y', -1, 90, () => window.innerHeight * 0.8);
 setupSplit($('splitTL'), document.querySelector<HTMLElement>('.tllabels')!, 'lay.tllabels', 'x', 1, 70, () => Math.min(520, window.innerWidth * 0.5));
 
@@ -4560,8 +4616,10 @@ $('scApply').addEventListener('click', () => {
   let n = 0;
   for (const [c, e] of plan) {
     if (c.dialogue.trim() && !over) continue;
+    const od = c.dialogue, om = c.memo;
     c.dialogue = e.d.join('\n');
     if (dirOn) for (const d of e.dir) if (!c.memo.includes(d)) c.memo = c.memo.trim() ? `${c.memo.trim()}\n${d}` : d;
+    if (c.tc) c.tc = { d: shiftSpans(c.tc.d, od, c.dialogue), m: shiftSpans(c.tc.m, om, c.memo) };
     c.modified = true;
     n++;
   }

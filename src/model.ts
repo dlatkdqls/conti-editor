@@ -194,7 +194,14 @@ export interface Cut {
   takeOk?: boolean;
   /** 이 샷은 영상을 다시 뽑아야 함 (리테이크 목록) */
   reroll?: boolean;
+  /** 대사(d)·메모(m)에서 색을 바꾼 글자 구간 */
+  tc?: { d?: ColorSpan[]; m?: ColorSpan[] };
 }
+
+/** 글자 색 구간: 글의 s번째 글자부터 e번째 앞까지 c색 */
+export interface ColorSpan { s: number; e: number; c: string }
+/** 프로젝트에 함께 넣는 글 문서 (대본집·가사지·메모) */
+export interface TextDoc { id: string; kind: 'script' | 'lyrics' | 'note'; title: string; text: string; colors?: ColorSpan[] }
 
 /** 생성 영상 한 판: up = 업스케일한 파일로 바꿔 끼움 */
 export interface Take { id: string; no: number; blob: Blob; name: string; date: string; dur: number; w: number; h: number; up?: boolean; src?: string; /** 별점 0~3 */ star?: number; /** 판 메모 (예: 손 깨짐) */ note?: string }
@@ -336,6 +343,8 @@ export interface Project {
   inPoint?: number;
   /** 그림 자유 배치: 컷 사이에 빈칸을 둘 수 있다 (끄면 이어 붙고, 빈칸은 gapOff에 보관) */
   freePic?: boolean;
+  /** 대본집·가사지 같은 글 문서 */
+  docs?: TextDoc[];
 }
 
 /** 영상 클립: 화면 안 위치는 가운데(x,y)와 폭(w) 비율(0~1), 높이는 영상 비율대로 */

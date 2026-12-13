@@ -47,6 +47,7 @@
     </div>
     <span class="grow"></span>
     <button id="btnTimeline" class="tool" title="타임라인 보기/숨기기 (컷 길이를 끌어서 조절 · 전체 음악)">🎞<span class="lbl"> 타임라인</span></button>
+    <button id="btnDocs" title="대본집 · 가사지 열기/닫기 (프로젝트 파일에 함께 저장)">📜<span class="lbl"> 대본·가사</span></button>
     <button id="btnPlay" class="accent" title="지금 컷부터 재생 (컷마다 정한 시간대로)">▶<span class="lbl"> 재생</span></button>
     <button id="btnSync" class="icon" title="구글 드라이브 이어하기 (PC ↔ 탭)">☁</button>
     <button id="btnSave" title="프로젝트 저장 (Ctrl+S)">💾<span class="lbl"> 저장</span></button>
@@ -172,6 +173,7 @@
 
     <div class="split" id="splitR" title="끌어서 오른쪽 칸 폭 바꾸기 (두 번 누르면 처음대로)"></div>
     <aside id="side">
+      <div id="sideGrip" title="끌어서 오른쪽 칸 폭 바꾸기 (두 번 누르면 처음대로)"></div>
       <div class="row small foldall"><span class="grow"></span><button id="foldOpen" class="mini" title="모든 상자 펼치기">▾ 모두 펼치기</button><button id="foldClose" class="mini" title="모든 상자 접기 (제목만 남김)">▸ 모두 접기</button></div>
       <section class="box fold" data-fold="cut">
         <h3>📋 컷 정보</h3>
@@ -241,8 +243,11 @@
       </section>
       <section class="box fold" data-fold="text">
         <h3>💬 대사 · 메모</h3>
-        <label class="col">대사 <textarea id="cutDialogue" rows="3"></textarea></label>
-        <label class="col">메모 (고칠 점) <textarea id="cutMemo" rows="4"></textarea></label>
+        <div class="col"><span class="row small">대사 <span class="grow"></span><button id="ovlDiaGo" class="mini" title="그림 위 대사 칸에서 고치기">↗ 그림 위에서</button></span>
+          <div id="cutDialogue" class="fieldbox" data-h="dia"></div><div class="fgrip" data-for="cutDialogue" title="끌어서 칸 높이 바꾸기 (두 번 누르면 처음대로)"></div></div>
+        <div class="col"><span class="row small">메모 (고칠 점) <span class="grow"></span><button id="ovlMemoGo" class="mini" title="그림 위 메모 칸에서 고치기">↗ 그림 위에서</button></span>
+          <div id="cutMemo" class="fieldbox tall" data-h="memo"></div><div class="fgrip" data-for="cutMemo" title="끌어서 칸 높이 바꾸기 (두 번 누르면 처음대로)"></div></div>
+        <p class="dim small">글자를 끌어 고르면 색 막대가 뜹니다. 그림 위 글은 위쪽 💬 단추(D키)로 켜고 끕니다.</p>
         <label class="row small"><input id="cutModified" type="checkbox" /> 고친 컷으로 표시</label>
       </section>
       <section class="box fold" data-fold="layer">

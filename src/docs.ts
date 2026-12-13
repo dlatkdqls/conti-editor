@@ -1,0 +1,330 @@
+// 📜 대본집 · 가사지: 프로젝트(.ddsb) 안에 함께 넣어 두고 고치는 글 문서
+import { uid, type Project, type TextDoc } from './model';
+import { RichField, shiftSpans } from './richtext';
+
+const KIND_LABEL: Record<TextDoc['kind'], string> = { script: '📜 대본집', lyrics: '🎵 가사지', note: '📝 메모' };
+
+export interface DocsHost {
+  project: () => Project;
+  changed: () => void;
+  gotoCut: (no: string) => boolean;
+  toast: (m: string, ms?: number) => void;
+}
+
+export class DocsWindow {
+  readonly win: HTMLDivElement;
+  private tabs: HTMLDivElement;
+  private field: RichField;
+  private cur: TextDoc | null = null;
+  private title: HTMLInputElement;
+  private jump: HTMLButtonElement;
+  private info: HTMLSpanElement;
+
+  constructor(private host: DocsHost) {
+    const w = document.createElement('div');
+    w.id = 'docsWin';
+    w.hidden = true;
+    w.innerHTML = `
+      <div class="dw-head" title="끌어서 옮기기">
+        <b>📜 대본 · 가사</b><span class="grow"></span>
+        <button class="mini" data-a="fs" title="글자 작게">가−</button>
+        <button class="mini" data-a="fl" title="글자 크게">가+</button>
+        <button class="mini" data-a="close" title="닫기">✕</button>
+      </div>
+      <div class="dw-tabs"></div>
+      <div class="row wrap dw-tools">
+        <input class="dw-title" placeholder="문서 이름" />
+        <button class="mini" data-a="import" title=".md · .txt 파일을 새 문서로">📥 불러오기</button>
+        <button class="mini" data-a="export" title="이 문서를 .md 파일로">📤 내보내기</button>
+        <button class="mini" data-a="copy" title="글 전체 복사 (채팅에 붙여 넣기)">📋 복사</button>
+        <button class="mini" data-a="build" title="컷 대사·메모로 다시 만들기 (지금 글은 바뀜, 되돌리기는 Ctrl+Z)">🔄 컷에서 만들기</button>
+        <button class="mini" data-a="del" title="이 문서 지우기">🗑</button>
+        <span class="grow"></span>
+        <button class="mini primary" data-a="jump" hidden></button>
+      </div>
+      <div class="dw-body"></div>
+      <div class="dw-foot small dim"><span class="dw-info"></span><span class="grow"></span>글자를 끌어 고르면 색 막대 · 컷 번호(C012) 줄을 누르면 ▶ 보기</div>
+      <div class="dw-grip" title="끌어서 창 크기 바꾸기"></div>`;
+    document.body.append(w);
+    this.win = w;
+    this.tabs = w.querySelector('.dw-tabs')!;
+    this.title = w.querySelector('.dw-title')!;
+    this.jump = w.querySelector('[data-a="jump"]')!;
+    this.info = w.querySelector('.dw-info')!;
+    const body = document.createElement('div');
+    w.querySelector('.dw-body')!.append(body);
+    this.field = new RichField(body, '여기에 대본·가사를 적으세요');
+    this.field.onChange = (t, sp) => {
+      if (!this.cur) return;
+      this.cur.text = t; this.cur.colors = sp;
+      this.host.changed();
+      this.updInfo();
+    };
+    this.title.addEventListener('input', () => { if (this.cur) { this.cur.title = this.title.value; this.renderTabs(); this.host.changed(); } });
+    w.addEventListener('click', (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+      if (a) this.act(a);
+    });
+    document.addEventListener('selectionchange', () => { if (!w.hidden) this.updJump(); });
+    for (const ev of ['pointerdown', 'wheel', 'keydown'] as const) w.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+    this.dragAndSize();
+    const fs = +(localStorage.getItem('docs.fs') || 16);
+    body.style.fontSize = fs + 'px';
+  }
+
+  private docs(): TextDoc[] {
+    const p = this.host.project();
+    if (!p.docs) p.docs = [];
+    return p.docs;
+  }
+
+  open(kind?: TextDoc['kind']) {
+    this.win.hidden = false;
+    const ds = this.docs();
+    let d = (kind ? ds.find((x) => x.kind === kind) : null) || (this.cur && ds.includes(this.cur) ? this.cur : ds[0]) || null;
+    if (!d && kind) d = this.add(kind, false);
+    this.select(d);
+  }
+  close() { this.win.hidden = true; }
+  toggle() { if (this.win.hidden) this.open(); else this.close(); }
+
+  /** 프로젝트를 바꿨을 때 */
+  reload() {
+    if (this.win.hidden) { this.cur = null; return; }
+    const ds = this.docs();
+    this.select(this.cur && ds.includes(this.cur) ? this.cur : ds[0] || null);
+  }
+
+  private select(d: TextDoc | null) {
+    this.cur = d;
+    this.field.disabled = !d;
+    this.title.disabled = !d;
+    this.title.value = d?.title || '';
+    this.field.set(d?.text || '', d?.colors);
+    this.renderTabs();
+    this.updInfo();
+    this.updJump();
+  }
+
+  private renderTabs() {
+    const ds = this.docs();
+    this.tabs.textContent = '';
+    for (const d of ds) {
+      const b = document.createElement('button');
+      b.className = 'mini dw-tab' + (d === this.cur ? ' on' : '');
+      b.textContent = `${KIND_LABEL[d.kind].split(' ')[0]} ${d.title || '(이름 없음)'}`;
+      b.addEventListener('click', () => this.select(d));
+      this.tabs.append(b);
+    }
+    for (const k of ['script', 'lyrics', 'note'] as const) {
+      const b = document.createElement('button');
+      b.className = 'mini dw-add';
+      b.textContent = '＋ ' + KIND_LABEL[k].split(' ')[1];
+      b.title = `새 ${KIND_LABEL[k].split(' ')[1]} 만들기`;
+      b.addEventListener('click', () => this.select(this.add(k, true)));
+      this.tabs.append(b);
+    }
+    if (!ds.length) {
+      const p = document.createElement('span');
+      p.className = 'dim small';
+      p.textContent = '  문서가 없습니다. 위에서 만들거나 📥 불러오기로 .md 파일을 넣으세요.';
+      this.tabs.append(p);
+    }
+  }
+
+  private add(kind: TextDoc['kind'], ask: boolean): TextDoc {
+    const p = this.host.project();
+    const base = KIND_LABEL[kind].split(' ')[1];
+    const d: TextDoc = { id: uid(), kind, title: `${p.name.replace(/_STB$/, '')} ${base}`, text: '', colors: [] };
+    if (kind !== 'note' && (!ask || p.cuts.some((c) => c.dialogue.trim() || c.memo.trim()))) {
+      const t = kind === 'script' ? scriptFromCuts(p) : lyricsFromCuts(p);
+      if (t.trim() && (!ask || confirm(`컷의 대사·메모로 ${base}을(를) 채울까요?\n(취소 = 빈 문서)`))) d.text = t;
+    }
+    this.docs().push(d);
+    this.host.changed();
+    return d;
+  }
+
+  private updInfo() {
+    const t = this.cur?.text || '';
+    const n = t.replace(/\s/g, '').length;
+    this.info.textContent = this.cur ? `${t ? t.split('\n').length : 0}줄 · ${n.toLocaleString()}자 (공백 빼고)` : '';
+  }
+
+  /** 커서가 있는 줄의 컷 번호 */
+  private lineCut(): string | null {
+    const s = this.field.getSel();
+    if (!s || !this.cur) return null;
+    const t = this.field.text;
+    const a = t.lastIndexOf('\n', s[0] - 1) + 1;
+    let b = t.indexOf('\n', s[0]);
+    if (b < 0) b = t.length;
+    const line = t.slice(a, b);
+    const m = /\bC\s?(\d{1,4})\b/i.exec(line) || /컷\s*(\d{1,4})/.exec(line);
+    return m ? 'C' + m[1].padStart(3, '0') : null;
+  }
+  private updJump() {
+    const no = this.field.focused() ? this.lineCut() : null;
+    this.jump.hidden = !no;
+    if (no) { this.jump.textContent = `▶ ${no} 보기`; this.jump.dataset.no = no; }
+  }
+
+  private async act(a: string) {
+    const d = this.cur;
+    if (a === 'close') this.close();
+    else if (a === 'fs' || a === 'fl') {
+      const body = this.field.el;
+      const fs = Math.max(10, Math.min(36, (parseFloat(body.style.fontSize) || 16) + (a === 'fl' ? 2 : -2)));
+      body.style.fontSize = fs + 'px';
+      localStorage.setItem('docs.fs', String(fs));
+    } else if (a === 'jump') {
+      const no = this.jump.dataset.no || '';
+      if (!this.host.gotoCut(no)) this.host.toast(`${no} 컷이 없습니다`);
+    } else if (a === 'import') this.importFile();
+    else if (!d) return;
+    else if (a === 'export') {
+      const blob = new Blob([d.text], { type: 'text/markdown' });
+      const name = (d.title || '문서').replace(/[\\/:*?"<>|]/g, '_') + '.md';
+      const file = new File([blob], name, { type: 'text/markdown' });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const nav = navigator as any;
+      if (nav.canShare?.({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
+        try { await nav.share({ files: [file], title: name }); return; } catch { /* 취소 → 저장 */ }
+      }
+      const u = URL.createObjectURL(blob);
+      const l = document.createElement('a');
+      l.href = u; l.download = name; l.click();
+      setTimeout(() => URL.revokeObjectURL(u), 3000);
+    } else if (a === 'copy') {
+      await navigator.clipboard.writeText(d.text).then(() => this.host.toast('📋 복사했습니다', 1200), () => this.host.toast('복사하지 못했습니다'));
+    } else if (a === 'build') {
+      if (d.kind === 'note') { this.host.toast('메모 문서는 컷에서 만들 수 없습니다'); return; }
+      const t = d.kind === 'script' ? scriptFromCuts(this.host.project()) : lyricsFromCuts(this.host.project());
+      if (!t.trim()) { this.host.toast(d.kind === 'lyrics' ? '컷 대사·메모에 ♪ 로 시작하는 가사가 없습니다' : '컷에 대사·메모가 없습니다', 2500); return; }
+      if (d.text.trim() && !confirm('지금 글을 컷 대사·메모로 다시 만들까요? (색은 지워집니다)')) return;
+      // 글 칸 안에서 바꿔야 Ctrl+Z 로 되돌릴 수 있다
+      this.field.el.focus();
+      document.execCommand('selectAll');
+      if (!document.execCommand('insertText', false, t)) { d.text = t; d.colors = []; this.field.set(t, []); }
+      this.host.changed();
+    } else if (a === 'del') {
+      if (!confirm(`"${d.title}" 문서를 지울까요?`)) return;
+      const ds = this.docs();
+      ds.splice(ds.indexOf(d), 1);
+      this.host.changed();
+      this.select(ds[0] || null);
+    }
+  }
+
+  private importFile() {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.md,.txt,.markdown,text/plain,text/markdown';
+    inp.addEventListener('change', async () => {
+      const f = inp.files?.[0];
+      if (!f) return;
+      const text = (await f.text()).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+      const title = f.name.replace(/\.[^.]+$/, '');
+      const parts = splitLyrics(text);
+      const ds = this.docs();
+      if (parts && confirm(`"${parts.head}" 부분을 가사지로 따로 나눌까요?\n(확인 = 대본집 + 가사지 두 개, 취소 = 한 문서로)`)) {
+        const a: TextDoc = { id: uid(), kind: 'script', title: title + ' 대본', text: parts.script, colors: [] };
+        const b: TextDoc = { id: uid(), kind: 'lyrics', title: title + ' 가사', text: parts.lyrics, colors: [] };
+        ds.push(a, b);
+        this.host.changed();
+        this.select(a);
+      } else {
+        const d: TextDoc = { id: uid(), kind: /가사|lyric/i.test(title) ? 'lyrics' : /대본|script/i.test(title) ? 'script' : 'note', title, text, colors: [] };
+        ds.push(d);
+        this.host.changed();
+        this.select(d);
+      }
+      this.host.toast(`📥 ${f.name} 불러옴`, 1500);
+    });
+    inp.click();
+  }
+
+  /** 머리줄을 끌어 옮기고, 오른쪽 아래 모서리로 크기 */
+  private dragAndSize() {
+    const w = this.win;
+    const saved = (() => { try { return JSON.parse(localStorage.getItem('docs.geo') || 'null'); } catch { return null; } })();
+    const put = (g: { x: number; y: number; w: number; h: number }) => {
+      const W = window.innerWidth, H = window.innerHeight;
+      g.w = Math.max(280, Math.min(W - 8, g.w)); g.h = Math.max(220, Math.min(H - 8, g.h));
+      g.x = Math.max(0, Math.min(W - 60, g.x)); g.y = Math.max(0, Math.min(H - 40, g.y));
+      Object.assign(w.style, { left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' });
+      return g;
+    };
+    let geo = put(saved || { x: Math.round(window.innerWidth * 0.3), y: 70, w: Math.round(Math.min(720, window.innerWidth * 0.6)), h: Math.round(window.innerHeight * 0.75) });
+    const drag = (el: HTMLElement, fn: (dx: number, dy: number, g0: typeof geo) => typeof geo) => {
+      el.addEventListener('pointerdown', (e) => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        e.preventDefault();
+        try { el.setPointerCapture(e.pointerId); } catch { /* 합성 */ }
+        const g0 = { ...geo }, x0 = e.clientX, y0 = e.clientY;
+        const mv = (ev: PointerEvent) => { geo = put(fn(ev.clientX - x0, ev.clientY - y0, g0)); };
+        const up = () => { localStorage.setItem('docs.geo', JSON.stringify(geo)); el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+        el.addEventListener('pointermove', mv);
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointercancel', up);
+      });
+    };
+    drag(w.querySelector('.dw-head')!, (dx, dy, g) => ({ ...g, x: g.x + dx, y: g.y + dy }));
+    drag(w.querySelector('.dw-grip')!, (dx, dy, g) => ({ ...g, w: g.w + dx, h: g.h + dy }));
+    window.addEventListener('resize', () => { geo = put(geo); });
+  }
+}
+
+/* ================= 컷 → 글 ================= */
+const mmss = (t: number) => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(1).padStart(4, '0')}`; };
+
+export function scriptFromCuts(p: Project): string {
+  const out = [`# ${p.name.replace(/_STB$/, '')} 대본집`, ''];
+  let t = 0;
+  for (const c of p.cuts) {
+    t += c.gap || 0;
+    const head = `■ ${c.tag || c.no}  ·  ${mmss(t)}  ·  ${+c.duration.toFixed(2)}초`;
+    t += c.duration;
+    const d = c.dialogue.trim(), m = c.memo.trim();
+    if (!d && !m) { out.push(head, ''); continue; }
+    out.push(head);
+    if (d) out.push(d);
+    if (m) out.push('', '메모: ' + m.replace(/\n/g, '\n      '));
+    out.push('');
+  }
+  return out.join('\n');
+}
+
+export function lyricsFromCuts(p: Project): string {
+  const out = [`# ${p.name.replace(/_STB$/, '')} 가사지`, ''];
+  let found = false;
+  // 메모 안의 노래 단락 (♪ 로 시작) → 곡 전체 가사
+  for (const c of p.cuts) {
+    for (const para of c.memo.split(/\n\s*\n/)) {
+      if (!para.trim().startsWith('♪')) continue;
+      out.push(`## ${para.trim().split('\n')[0].replace(/^♪\s*/, '')}  (${c.tag || c.no})`);
+      out.push(...para.trim().split('\n').slice(1).flatMap((l) => l.split(/\s+\/\s+/)), '');
+      found = true;
+    }
+  }
+  if (found) return out.join('\n');
+  // 없으면 대사 안의 ♪ 줄을 컷 순서대로
+  for (const c of p.cuts) {
+    const ls = c.dialogue.split('\n').filter((l) => l.trim().startsWith('♪'));
+    if (ls.length) { out.push(`${c.tag || c.no}`, ...ls.map((l) => l.trim().replace(/^♪\s*/, '')), ''); found = true; }
+  }
+  return found ? out.join('\n') : '';
+}
+
+/** 마크다운에서 '가사' 제목 단락을 떼어 낸다 */
+function splitLyrics(text: string): { head: string; script: string; lyrics: string } | null {
+  const ls = text.split('\n');
+  const i = ls.findIndex((l) => /^#{1,3}\s.*가사/.test(l) && !/대본/.test(l));
+  if (i < 0) return null;
+  const lv = /^#+/.exec(ls[i])![0].length;
+  let j = ls.findIndex((l, k) => k > i && new RegExp(`^#{1,${lv}}\\s`).test(l));
+  if (j < 0) j = ls.length;
+  return { head: ls[i].replace(/^#+\s*/, ''), lyrics: ls.slice(i, j).join('\n').trim() + '\n', script: [...ls.slice(0, i), ...ls.slice(j)].join('\n').trim() + '\n' };
+}
+
+export { shiftSpans };

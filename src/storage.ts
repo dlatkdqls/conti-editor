@@ -1,6 +1,6 @@
 // 저장: 앱 안 자동 저장(IndexedDB), 프로젝트 파일(.ddsb = zip), PC 폴더 쓰기
 import { zip, unzip, strToU8, strFromU8, type Zippable } from 'fflate';
-import { relabel, type Cut, type DrawLayer, type Layer, type Project } from './model';
+import { relabel, type ColorSpan, type Cut, type DrawLayer, type Layer, type Project } from './model';
 
 /* ---------------- IndexedDB ---------------- */
 let dbp: Promise<IDBDatabase> | null = null;
@@ -68,7 +68,7 @@ export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
     baseVisible: c.baseVisible, activeLayerId: c.activeLayerId,
     memo: c.memo, dialogue: c.dialogue, duration: c.duration, ...(c.gap ? { gap: c.gap } : {}), ...(c.gapOff ? { gapOff: c.gapOff } : {}), modified: c.modified, persp: c.persp || null,
     cam: c.cam || null, tin: c.tin || null, tout: c.tout || null, status: c.status || '', retakes: c.retakes || [],
-    takes: (c.takes || []).map((t) => { tkKey.set(t.blob, 'take.' + t.id); return { ...t, blob: ref('take.' + t.id, t.blob) }; }), take: c.take || '', takeOk: !!c.takeOk, reroll: !!c.reroll,
+    takes: (c.takes || []).map((t) => { tkKey.set(t.blob, 'take.' + t.id); return { ...t, blob: ref('take.' + t.id, t.blob) }; }), take: c.take || '', takeOk: !!c.takeOk, reroll: !!c.reroll, ...(c.tc && (c.tc.d?.length || c.tc.m?.length) ? { tc: c.tc } : {}),
     layers: c.layers.map((l) =>
       l.kind === 'draw'
         ? { id: l.id, kind: 'draw', name: l.name, visible: l.visible, opacity: l.opacity, blob: ref(l.id + '.layer', l.blob) }
@@ -82,7 +82,7 @@ export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
       format: 'ddsb', formatVersion: 1, app: '콘티 편집기', name: p.name, version: p.version, fps: p.fps, currentCutId: p.currentCutId,
       bgm: ref('project.bgm', p.bgm), bgmName: p.bgmName, bgmVol: p.bgmVol, mute: p.mute, atracks: p.atracks,
       clips: (p.clips || []).map((k) => ({ id: k.id, blob: ref('clip.' + k.id, k.blob), name: k.name, start: k.start, track: k.track, offset: k.offset, len: k.len, vol: k.vol, ...(k.fromCut ? { fromCut: true } : {}) })),
-      vtracks: p.vtracks, tnames: p.tnames || {}, duration: p.duration || 0, inPoint: p.inPoint || 0, ...(p.freePic ? { freePic: true } : {}),
+      vtracks: p.vtracks, tnames: p.tnames || {}, duration: p.duration || 0, inPoint: p.inPoint || 0, ...(p.freePic ? { freePic: true } : {}), ...(p.docs?.length ? { docs: p.docs } : {}),
       chars: (p.chars || []).map((x) => ({ id: x.id, name: x.name, blob: ref('char.' + x.id, x.blob) })),
       vclips: (p.vclips || []).map((k) => ({ ...k, blob: ref(tkKey.get(k.blob) || 'vclip.' + k.id, k.blob) })),
       cuts,
@@ -91,6 +91,8 @@ export function serialize(p: Project): { json: unknown; blobs: BlobRef[] } {
   };
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const spansOk = (a: any): ColorSpan[] => (Array.isArray(a) ? a.filter((x) => x && isFinite(x.s) && isFinite(x.e) && x.e > x.s && typeof x.c === 'string').map((x) => ({ s: +x.s, e: +x.e, c: x.c })) : []);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Project {
   // 같은 키는 같은 Blob (판 영상과 화면에 깐 클립이 한 파일을 함께 쓴다)
@@ -123,6 +125,7 @@ export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Pro
       retakes: Array.isArray(c.retakes) ? c.retakes : [],
       takes: (Array.isArray(c.takes) ? c.takes : []).map((t: any) => ({ ...t, blob: t.blob ? getBlob(t.blob) : null })).filter((t: any) => t.blob),
       take: c.take || '', takeOk: !!c.takeOk, reroll: !!c.reroll,
+      ...(c.tc && typeof c.tc === 'object' ? { tc: { d: spansOk(c.tc.d), m: spansOk(c.tc.m) } } : {}),
       tag: c.no,
     } as Cut;
   });
@@ -138,6 +141,10 @@ export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Pro
     duration: Math.max(0, +j.duration || 0),
     inPoint: Math.max(0, +j.inPoint || 0),
     freePic: !!j.freePic,
+    docs: (Array.isArray(j.docs) ? j.docs : []).filter((d: any) => d && typeof d.text === 'string').map((d: any) => ({
+      id: String(d.id || Math.random().toString(36).slice(2)), kind: ['script', 'lyrics', 'note'].includes(d.kind) ? d.kind : 'note',
+      title: String(d.title || '문서'), text: d.text, colors: spansOk(d.colors),
+    })),
     chars: (Array.isArray(j.chars) ? j.chars : []).map((x: any) => ({ ...x, blob: x.blob ? getBlob(x.blob) : null })).filter((x: any) => x.blob),
   };
   relabel(p);
