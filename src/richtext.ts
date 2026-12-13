@@ -83,10 +83,17 @@ export class RichField {
     el.spellcheck = false;
     if (placeholder) el.dataset.ph = placeholder;
     el.addEventListener('compositionstart', () => { this.composing = true; });
-    el.addEventListener('compositionend', () => { this.composing = false; this.pull(); });
-    el.addEventListener('input', () => this.pull());
+    // 한글 조합이 끝난 바로 뒤에 다음 글자 조합이 이어질 수 있어(탭 키보드) 잠깐 기다렸다 칠한다
+    el.addEventListener('compositionend', () => { this.composing = false; this.holdPaint = true; this.pull(); this.later(); });
+    el.addEventListener('input', (e) => {
+      const ie = e as InputEvent;
+      // 탭 키보드는 compositionstart 없이 조합 글자를 넣기도 한다
+      if (ie.isComposing || ie.inputType === 'insertCompositionText') this.holdPaint = true;
+      this.pull();
+      this.later();
+    });
     el.addEventListener('focus', () => { this.rebase(); this.onFocus?.(); });
-    el.addEventListener('blur', () => { this.composing = false; this.pull(); this.flushLog(); this.onBlur?.(); });
+    el.addEventListener('blur', () => { this.composing = false; this.holdPaint = false; this.pull(); this.flushLog(); this.onBlur?.(); });
     // 서식 붙여넣기 막기 (글만)
     el.addEventListener('paste', (e) => {
       const t = e.clipboardData?.getData('text/plain');
@@ -193,11 +200,22 @@ export class RichField {
 
   /** 입력 색을 칠하기 전 글 (한글 조합이 끝난 뒤 새로 들어온 글자에만 칠한다) */
   private penBase: string | null = null;
+  private holdPaint = false;
+  private laterT = 0;
+  /** 손을 잠깐 멈추면(조합 중이 아닐 때) 새로 들어온 글자를 입력 색으로 칠한다 */
+  private later() {
+    clearTimeout(this.laterT);
+    this.laterT = window.setTimeout(() => {
+      if (this.composing || !this.focused()) return;
+      this.holdPaint = false;
+      this.pull();
+    }, 120);
+  }
   private pull() {
     const r = this.read();
     this.el.classList.toggle('empty', !r.text);
     if (this.penBase == null) this.penBase = this.text;
-    if (!this.composing) {
+    if (!this.composing && !this.holdPaint) {
       const pen = penColor;
       if (r.text !== this.penBase) {
         const d = diffText(this.penBase, r.text);

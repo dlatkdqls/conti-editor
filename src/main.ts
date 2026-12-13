@@ -1,5 +1,6 @@
 import { UI_SCALES, setUiScale, uiScale } from './uiscale'; // 가장 먼저 (좌표 보정)
 import './style.css';
+import { writeVersioned } from './savefolder';
 import { cutOrder, newBlankProject, newCut, newProject, nextCutNo, relabel, shotOf, STATUS_LABEL, uid, verTag, camPreset, camTimes, CAM_MOVES, transText, type Cam, type CamMove, type Cut, type CutStatus, type Project, type Trans, type AudioClip, type VideoClip, type ImageLayer, type Layer, type Take } from './model';
 import { Editor, type Tool, type ViewMode, type ShapeKind, type MirrorMode } from './editor';
 import { RichField, shiftSpans } from './richtext';
@@ -4000,37 +4001,26 @@ async function saveProjectFile(bump: boolean): Promise<boolean> {
       await saveNow();
       if (bump) { project.version++; renderProjectHead(); }
       const f = await st.projectToFile(project);
-      st.download(f, `${baseName(project)}.ddsb`);
+      st.download(f, `${project.name}.ddsb`);
       await markSaved();
       return true;
     });
-    if (ok) toast(`${baseName(project)}.ddsb 을(를) 내려받았습니다 (다운로드 폴더)`);
+    if (ok) toast(`${project.name}.ddsb 을(를) 내려받았습니다 (다운로드 폴더) · PC의 07_스툴_주고받기\\02_탭에서_받은것 에 넣으면 최신은 위에, 이전 것은 _버전으로 정리돼요`, 4500);
     return !!ok;
   }
   const dir = await st.getSaveDir(true);
   if (!dir) return false;
+  void bump;
   return !!(await guard('저장 중…', async () => {
-    const names = await st.listNames(dir);
-    const re = new RegExp('^' + project.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '_V(\\d+)\\.ddsb$', 'i');
-    const maxV = names.reduce((m, n) => { const r = n.match(re); return r ? Math.max(m, +r[1]) : m; }, 0);
-    if (bump) project.version = Math.max(project.version, maxV) + 1;
-    let name = `${baseName(project)}.ddsb`;
-    if (!bump && names.includes(name) && !writtenThisSession.has(name)) {
-      busy(false);
-      const ok = confirm(`${name} 파일이 이미 있습니다.\n[확인] 덮어쓰기\n[취소] 새 버전 ${verTag(Math.max(project.version, maxV) + 1)} 으로 저장`);
-      busy(true, '저장 중…');
-      if (!ok) {
-        project.version = Math.max(project.version, maxV) + 1;
-        name = `${baseName(project)}.ddsb`;
-      }
-    }
+    // 최신 파일은 위에 (이름.ddsb), 전에 있던 것은 _버전 폴더에 이름_V##_날짜.ddsb
+    await saveNow();
     const blob = await st.projectToFile(project);
-    await st.writeFile(dir, name, blob);
-    writtenThisSession.add(name);
+    const r = await writeVersioned(dir, project.name.replace(/[\\/:*?"<>|]/g, '_'), '.ddsb', blob);
+    project.version = r.ver;
     renderProjectHead();
     await saveNow();
     await markSaved();
-    toast(`저장했습니다: ${dir.name}\\${name}`);
+    toast(`💾 ${dir.name}\\${r.file} 저장${r.moved.length ? ` · 이전 것 ${r.moved.length}개 → _버전 폴더` : ''}`, 3500);
     return true;
   }));
 }
@@ -4220,7 +4210,7 @@ $('btnMenu').addEventListener('click', () => {
   dlgMenu.showModal();
 });
 $('mnClose').addEventListener('click', () => dlgMenu.close());
-$('mnSaveNew').addEventListener('click', () => { dlgMenu.close(); saveProjectFile(true); });
+$('mnSaveNew').addEventListener('click', async () => { dlgMenu.close(); const d = await st.pickSaveDir(); if (d) toast(`📁 저장 폴더: ${d.name}`, 2500); });
 $('mnSaveFolder').addEventListener('click', async () => {
   dlgMenu.close();
   const d = await st.setSaveDir();

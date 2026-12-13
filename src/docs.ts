@@ -5,6 +5,7 @@ import { applyLinked, headOf, linkedText } from './doclink';
 import type { Cut } from './model';
 import { logEvent, logMarkdown } from './editlog';
 import { logPdf } from './logpdf';
+import { canFolder, pickFolder, folderName, saveToFolder, baseFileName } from './savefolder';
 
 const KIND_LABEL: Record<TextDoc['kind'], string> = { script: '📜 대본집', lyrics: '🎵 가사지', note: '📝 메모' };
 
@@ -42,6 +43,8 @@ export class DocsWindow {
       <div class="dw-tabs"></div>
       <div class="row wrap dw-tools">
         <input class="dw-title" placeholder="문서 이름" />
+        <button class="mini primary" data-a="save" title="저장: 정해 둔 폴더에 최신 파일을 두고, 전에 있던 것은 _버전 폴더로 (Ctrl+S)">💾 저장</button>
+        <button class="mini" data-a="folder" title="💾 저장할 폴더 고르기 (PC)">📁</button>
         <button class="mini" data-a="import" title=".md · .txt 파일을 새 문서로">📥 불러오기</button>
         <button class="mini" data-a="export" title="이 문서를 .md 파일로">📤 내보내기</button>
         <button class="mini" data-a="copy" title="글 전체 복사 (채팅에 붙여 넣기)">📋 복사</button>
@@ -292,7 +295,13 @@ export class DocsWindow {
       this.host.toast(`🧾 수정 기록 ${log.length}건을 PDF·md로 내보냈습니다`, 2000);
     }
     else if (!d) return;
-    else if (a === 'export') {
+    else if (a === 'folder') {
+      if (!canFolder()) { this.host.toast('이 기기(탭)에서는 폴더를 고를 수 없어요. 💾 저장은 파일로 내보내요.', 3500); return; }
+      const n = await pickFolder();
+      if (n) this.host.toast(`📁 저장 폴더: ${n}`, 2500);
+    } else if (a === 'save') {
+      await this.saveDoc(d);
+    } else if (a === 'export') {
       const blob = new Blob([d.text], { type: 'text/markdown' });
       const name = (d.title || '문서').replace(/[\\/:*?"<>|]/g, '_') + '.md';
       const file = new File([blob], name, { type: 'text/markdown' });
@@ -333,6 +342,32 @@ export class DocsWindow {
       this.host.changed();
       this.select(ds.find((y) => !y.closed) || null);
     }
+  }
+
+  /** 💾 저장: PC는 고른 폴더에 (이전 것은 _버전), 탭은 파일로 내보내기 */
+  async saveDoc(d: TextDoc) {
+    if (!canFolder()) {
+      const name = baseFileName(d.title) + '.md';
+      const file = new File([d.text], name, { type: 'text/markdown' });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const nav = navigator as any;
+      if (nav.canShare?.({ files: [file] })) { try { await nav.share({ files: [file], title: name }); } catch { return; } }
+      else { const u = URL.createObjectURL(file); const l = document.createElement('a'); l.href = u; l.download = name; l.click(); setTimeout(() => URL.revokeObjectURL(u), 3000); }
+      this.host.toast(`💾 ${name} 보냄 · PC의 07_스툴_주고받기\\02_탭에서_받은것 에 넣으면 가사지 폴더로 정리돼요`, 4000);
+      logEvent({ where: `「${d.title}」`, note: `💾 저장(파일로 보냄): ${name}` });
+      return;
+    }
+    if (!(await folderName())) {
+      if (!confirm('💾 저장할 폴더를 아직 안 정했어요. 지금 고를까요?\n(가사지 폴더를 고르면 다음부터는 바로 저장돼요)')) return;
+      if (!(await pickFolder())) return;
+    }
+    const r = await saveToFolder(d.title, d.text);
+    if (r.ok) {
+      this.host.toast(`💾 ${r.folder}\\${r.file} 저장${r.moved ? ` · 이전 것 → _버전\\${r.moved}` : ''}`, 3500);
+      logEvent({ where: `「${d.title}」`, note: `💾 저장: ${r.folder}/${r.file}${r.moved ? ` (이전 것 _버전/${r.moved})` : ''}` });
+    } else if (r.why === 'denied') this.host.toast('폴더에 쓸 권한이 없어요. 📁로 폴더를 다시 골라 주세요.', 3500);
+    else if (r.why === 'nofolder') this.host.toast('📁로 저장 폴더를 먼저 골라 주세요.', 3000);
+    else this.host.toast('저장 실패: ' + (r.msg || ''), 4000);
   }
 
   private importFile() {

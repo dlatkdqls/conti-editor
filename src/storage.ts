@@ -278,6 +278,12 @@ export async function ensurePerm(h: DirHandle, mode: 'read' | 'readwrite'): Prom
   return (await h.requestPermission?.({ mode })) === 'granted';
 }
 
+export async function pickSaveDir(): Promise<DirHandle | null> {
+  const h = await pickDir('conti-save', 'readwrite');
+  if (h) await kvSet('handle:saveDir', h);
+  return h;
+}
+
 export async function getSaveDir(ask: boolean): Promise<DirHandle | null> {
   let h = await kvGet<DirHandle>('handle:saveDir');
   if (h && (await ensurePerm(h, 'readwrite'))) return h;
