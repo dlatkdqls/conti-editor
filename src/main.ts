@@ -248,9 +248,13 @@ $('bkNow').addEventListener('click', () => guard('백업 중…', async () => { 
 let saveTimer = 0;
 let saving: Promise<void> | null = null;
 function scheduleSave(ms = 1500) {
+  docSync();
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(saveNow, ms);
 }
+/** 연동 문서(대본집·가사지)를 컷 대사·메모에 맞춰 다시 그리기 (조금 모아서) */
+let docSyncT = 0;
+function docSync() { clearTimeout(docSyncT); docSyncT = window.setTimeout(() => docsWin?.syncFromCuts(), 250); }
 async function saveNow() {
   clearTimeout(saveTimer);
   if (saving) await saving;
@@ -546,6 +550,11 @@ const docsWin = new DocsWindow({
   changed: () => scheduleSave(),
   gotoCut: (no) => { const c = project.cuts.find((x) => x.no.toUpperCase() === no.toUpperCase()) || project.cuts.find((x) => x.no.toUpperCase().startsWith(no.toUpperCase())); if (!c) return false; selectCut(c.id); return true; },
   toast: (m, ms) => toast(m, ms),
+  cutsEdited: (cs) => {
+    for (const c of cs) updateCutThumbLight(c);
+    const c = current();
+    if (c && cs.includes(c)) { cutDia.set(c.dialogue, c.tc?.d); cutMemo.set(c.memo, c.tc?.m); cutMod.checked = true; overlay.refresh(); }
+  },
 });
 const cutMod = $<HTMLInputElement>('cutModified');
 function fillCutInfo() {

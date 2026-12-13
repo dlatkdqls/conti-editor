@@ -1,6 +1,8 @@
 // 📜 대본집 · 가사지: 프로젝트(.ddsb) 안에 함께 넣어 두고 고치는 글 문서
 import { uid, type Project, type TextDoc } from './model';
 import { RichField, shiftSpans } from './richtext';
+import { applyLinked, headOf, linkedText } from './doclink';
+import type { Cut } from './model';
 
 const KIND_LABEL: Record<TextDoc['kind'], string> = { script: '📜 대본집', lyrics: '🎵 가사지', note: '📝 메모' };
 
@@ -9,6 +11,8 @@ export interface DocsHost {
   changed: () => void;
   gotoCut: (no: string) => boolean;
   toast: (m: string, ms?: number) => void;
+  /** 연동 문서에서 컷 대사·메모를 고쳤을 때 */
+  cutsEdited: (cuts: Cut[]) => void;
 }
 
 export class DocsWindow {
@@ -37,7 +41,7 @@ export class DocsWindow {
         <button class="mini" data-a="import" title=".md · .txt 파일을 새 문서로">📥 불러오기</button>
         <button class="mini" data-a="export" title="이 문서를 .md 파일로">📤 내보내기</button>
         <button class="mini" data-a="copy" title="글 전체 복사 (채팅에 붙여 넣기)">📋 복사</button>
-        <button class="mini" data-a="build" title="컷 대사·메모로 다시 만들기 (지금 글은 바뀜, 되돌리기는 Ctrl+Z)">🔄 컷에서 만들기</button>
+        <button class="mini" data-a="link" title="켜면 이 문서와 컷 대사·메모가 서로 같이 바뀝니다">🔗 컷과 연동</button>
         <button class="mini" data-a="del" title="이 문서 지우기">🗑</button>
         <span class="grow"></span>
         <button class="mini primary" data-a="jump" hidden></button>
@@ -55,11 +59,17 @@ export class DocsWindow {
     w.querySelector('.dw-body')!.append(body);
     this.field = new RichField(body, '여기에 대본·가사를 적으세요');
     this.field.onChange = (t, sp) => {
-      if (!this.cur) return;
-      this.cur.text = t; this.cur.colors = sp;
+      const d = this.cur;
+      if (!d) return;
+      d.text = t; d.colors = sp;
+      if (d.link && d.kind !== 'note') {
+        const ch = applyLinked(this.host.project(), d.kind, t, sp);
+        if (ch.length) this.host.cutsEdited(ch);
+      }
       this.host.changed();
       this.updInfo();
     };
+    this.field.onBlur = () => this.syncFromCuts();
     this.title.addEventListener('input', () => { if (this.cur) { this.cur.title = this.title.value; this.renderTabs(); this.host.changed(); } });
     w.addEventListener('click', (e) => {
       const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
@@ -95,8 +105,22 @@ export class DocsWindow {
     this.select(this.cur && ds.includes(this.cur) ? this.cur : ds[0] || null);
   }
 
+  /** 연동 문서를 지금 컷 대사·메모로 다시 그린다 (고치는 중이면 건너뜀) */
+  syncFromCuts() {
+    const d = this.cur;
+    if (!d?.link || d.kind === 'note' || this.win.hidden || this.field.focused()) return;
+    const g = linkedText(this.host.project(), d.kind, headOf(d.text));
+    if (g.text === d.text && JSON.stringify(g.colors) === JSON.stringify(d.colors || [])) return;
+    d.text = g.text; d.colors = g.colors;
+    const el = this.field.el.parentElement!, top = el.scrollTop;
+    this.field.set(d.text, d.colors);
+    el.scrollTop = top;
+    this.updInfo();
+  }
+
   private select(d: TextDoc | null) {
     this.cur = d;
+    if (d?.link && d.kind !== 'note') { const g = linkedText(this.host.project(), d.kind, headOf(d.text)); d.text = g.text; d.colors = g.colors; }
     this.field.disabled = !d;
     this.title.disabled = !d;
     this.title.value = d?.title || '';
@@ -104,6 +128,15 @@ export class DocsWindow {
     this.renderTabs();
     this.updInfo();
     this.updJump();
+    this.updLinkBtn();
+  }
+  private updLinkBtn() {
+    const b = this.win.querySelector<HTMLButtonElement>('[data-a="link"]')!;
+    const on = !!this.cur?.link;
+    b.classList.toggle('on', on);
+    b.textContent = on ? '🔗 연동 중' : '🔗 컷과 연동';
+    b.title = on ? '눌러서 연동 끄기 (문서만 따로 고치기)' : '켜면 이 문서와 컷 대사·메모가 서로 같이 바뀝니다';
+    b.hidden = this.cur?.kind === 'note';
   }
 
   private renderTabs() {
@@ -112,7 +145,7 @@ export class DocsWindow {
     for (const d of ds) {
       const b = document.createElement('button');
       b.className = 'mini dw-tab' + (d === this.cur ? ' on' : '');
-      b.textContent = `${KIND_LABEL[d.kind].split(' ')[0]} ${d.title || '(이름 없음)'}`;
+      b.textContent = `${KIND_LABEL[d.kind].split(' ')[0]} ${d.title || '(이름 없음)'}${d.link ? ' 🔗' : ''}`;
       b.addEventListener('click', () => this.select(d));
       this.tabs.append(b);
     }
@@ -136,9 +169,10 @@ export class DocsWindow {
     const p = this.host.project();
     const base = KIND_LABEL[kind].split(' ')[1];
     const d: TextDoc = { id: uid(), kind, title: `${p.name.replace(/_STB$/, '')} ${base}`, text: '', colors: [] };
-    if (kind !== 'note' && (!ask || p.cuts.some((c) => c.dialogue.trim() || c.memo.trim()))) {
-      const t = kind === 'script' ? scriptFromCuts(p) : lyricsFromCuts(p);
-      if (t.trim() && (!ask || confirm(`컷의 대사·메모로 ${base}을(를) 채울까요?\n(취소 = 빈 문서)`))) d.text = t;
+    if (kind !== 'note' && (!ask || confirm(`컷 대사·메모와 연동되는 ${base}을(를) 만들까요?\n(확인 = 연동: 서로 같이 바뀜 · 취소 = 따로 쓰는 빈 문서)`))) {
+      d.link = true;
+      const g = linkedText(p, kind, `# ${d.title}  (🔗 컷과 연동 · ■ 줄은 컷 표시라 고쳐도 되돌아갑니다)`);
+      d.text = g.text; d.colors = g.colors;
     }
     this.docs().push(d);
     this.host.changed();
@@ -197,15 +231,21 @@ export class DocsWindow {
       setTimeout(() => URL.revokeObjectURL(u), 3000);
     } else if (a === 'copy') {
       await navigator.clipboard.writeText(d.text).then(() => this.host.toast('📋 복사했습니다', 1200), () => this.host.toast('복사하지 못했습니다'));
-    } else if (a === 'build') {
-      if (d.kind === 'note') { this.host.toast('메모 문서는 컷에서 만들 수 없습니다'); return; }
-      const t = d.kind === 'script' ? scriptFromCuts(this.host.project()) : lyricsFromCuts(this.host.project());
-      if (!t.trim()) { this.host.toast(d.kind === 'lyrics' ? '컷 대사·메모에 ♪ 로 시작하는 가사가 없습니다' : '컷에 대사·메모가 없습니다', 2500); return; }
-      if (d.text.trim() && !confirm('지금 글을 컷 대사·메모로 다시 만들까요? (색은 지워집니다)')) return;
-      // 글 칸 안에서 바꿔야 Ctrl+Z 로 되돌릴 수 있다
-      this.field.el.focus();
-      document.execCommand('selectAll');
-      if (!document.execCommand('insertText', false, t)) { d.text = t; d.colors = []; this.field.set(t, []); }
+    } else if (a === 'link') {
+      if (d.kind === 'note') { this.host.toast('메모 문서는 컷과 연동할 수 없습니다 (대본집·가사지만)'); return; }
+      if (d.link) {
+        d.link = false;
+        this.host.toast('연동을 껐습니다. 이제 이 문서는 따로 고쳐집니다', 2200);
+      } else {
+        if (d.text.trim() && !confirm(`이 문서를 컷 대사·메모와 연동할까요?\n지금 글은 컷 대사·메모로 다시 만들어집니다 (색·추가 글은 사라짐).\n이후로는 문서와 컷이 서로 같이 바뀝니다.`)) return;
+        d.link = true;
+        const g = linkedText(this.host.project(), d.kind, `# ${d.title}  (🔗 컷과 연동 · ■ 줄은 컷 표시라 고쳐도 되돌아갑니다)`);
+        d.text = g.text; d.colors = g.colors;
+        this.field.set(d.text, d.colors);
+        this.host.toast('🔗 연동했습니다. 문서에서 고치면 컷 대사·메모도 바뀝니다', 2500);
+      }
+      this.renderTabs();
+      this.updLinkBtn();
       this.host.changed();
     } else if (a === 'del') {
       if (!confirm(`"${d.title}" 문서를 지울까요?`)) return;

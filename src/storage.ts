@@ -143,7 +143,7 @@ export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Pro
     freePic: !!j.freePic,
     docs: (Array.isArray(j.docs) ? j.docs : []).filter((d: any) => d && typeof d.text === 'string').map((d: any) => ({
       id: String(d.id || Math.random().toString(36).slice(2)), kind: ['script', 'lyrics', 'note'].includes(d.kind) ? d.kind : 'note',
-      title: String(d.title || '문서'), text: d.text, colors: spansOk(d.colors),
+      title: String(d.title || '문서'), text: d.text, colors: spansOk(d.colors), ...(d.link ? { link: true } : {}),
     })),
     chars: (Array.isArray(j.chars) ? j.chars : []).map((x: any) => ({ ...x, blob: x.blob ? getBlob(x.blob) : null })).filter((x: any) => x.blob),
   };

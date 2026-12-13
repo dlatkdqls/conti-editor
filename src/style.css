@@ -425,7 +425,7 @@ body.narrow .trgrip::after { bottom: 6px; }
 #ovlBox.touchable .ov-dia:hover, #ovlBox.touchable .ov-memo:hover { box-shadow: 0 0 0 calc(var(--u) * .15) #4b8cf5aa; }
 .ov-shot { left: calc(var(--u) * 1.5); top: calc(var(--u) * 1.5); font-weight: bold; font-size: calc(var(--u) * 3.2 * var(--ss) * var(--min)); color: #ffd54a !important; }
 .ov-memo { right: calc(var(--u) * 1.5); top: calc(var(--u) * 1.5); width: max-content; max-width: var(--mw); font-size: calc(var(--u) * 2.3 * var(--ms) * var(--min) * var(--fit, 1)); text-align: left; }
-.ov-dia { left: 50%; bottom: calc(var(--u) * 2.5); transform: translateX(-50%); width: max-content; max-width: 90%; font-size: calc(var(--u) * 3.4 * var(--ds) * var(--min) * var(--fit, 1)); text-align: center; }
+.ov-dia { left: 50%; bottom: calc(var(--u) * 2.5); transform: translateX(-50%); width: max-content; max-width: var(--dw, 90%); font-size: calc(var(--u) * 3.4 * var(--ds) * var(--min) * var(--fit, 1)); text-align: center; }
 #ovlBox .ov-dia:not(.focus), #ovlBox .ov-memo:not(.focus) { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 #ovlBox .ov.focus { --fit: 1 !important; max-height: 88% !important; overflow-y: auto; outline: calc(var(--u) * .2) solid #4b8cf5; background: rgba(0, 0, 0, max(var(--bg), .7)); -webkit-mask-image: none; mask-image: none; }
 #ovlBox .ov-memo.focus { max-height: 75% !important; }
@@ -460,3 +460,11 @@ body.narrow #side { max-width: 92vw; padding-left: 18px; }
 #docsWin .dw-body .rich { min-height: 100%; background: #1b1b1e; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; line-height: 1.6; box-sizing: border-box; }
 #docsWin .dw-foot { display: flex; gap: 8px; white-space: nowrap; overflow: hidden; padding: 4px 26px 6px 10px; }
 #docsWin .dw-grip { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 50%, #6a6a72 50%, #6a6a72 60%, transparent 60%, transparent 70%, #6a6a72 70%, #6a6a72 80%, transparent 80%); }
+
+#ovlBox .ov-memo.fixed:not(.focus) { width: var(--mw); max-width: none; height: var(--mh); }
+#ovlBox .ov-dia.fixed:not(.focus) { width: var(--dw); max-width: none; height: var(--dh); }
+#ovlBox .ov.focus { height: auto; }
+.ovgrip { position: absolute; width: var(--g, 26px); height: var(--g, 26px); margin: calc(var(--g, 26px) / -2) 0 0 calc(var(--g, 26px) / -2); border-radius: 50%; background: #4b8cf5; border: calc(var(--g, 26px) * .12) solid #fff; box-sizing: border-box; pointer-events: auto; touch-action: none; z-index: 2; box-shadow: 0 0 calc(var(--g, 26px) * .3) #000a; }
+.ovgrip.gm { cursor: nesw-resize; }
+.ovgrip.gd { cursor: nesw-resize; }
+.ovgrip[hidden] { display: none; }

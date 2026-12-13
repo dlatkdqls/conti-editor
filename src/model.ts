@@ -201,7 +201,7 @@ export interface Cut {
 /** 글자 색 구간: 글의 s번째 글자부터 e번째 앞까지 c색 */
 export interface ColorSpan { s: number; e: number; c: string }
 /** 프로젝트에 함께 넣는 글 문서 (대본집·가사지·메모) */
-export interface TextDoc { id: string; kind: 'script' | 'lyrics' | 'note'; title: string; text: string; colors?: ColorSpan[] }
+export interface TextDoc { id: string; kind: 'script' | 'lyrics' | 'note'; title: string; text: string; colors?: ColorSpan[]; /** 컷 대사·메모와 연동 (대본집·가사지) */ link?: boolean }
 
 /** 생성 영상 한 판: up = 업스케일한 파일로 바꿔 끼움 */
 export interface Take { id: string; no: number; blob: Blob; name: string; date: string; dur: number; w: number; h: number; up?: boolean; src?: string; /** 별점 0~3 */ star?: number; /** 판 메모 (예: 손 깨짐) */ note?: string }
