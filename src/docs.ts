@@ -46,6 +46,7 @@ export class DocsWindow {
         <span class="grow"></span>
         <button class="mini primary" data-a="jump" hidden></button>
       </div>
+      <div class="dw-banner" hidden><span>이 문서는 컷과 <b>연동되어 있지 않아요</b>. 연동하면 문서와 컷 대사·메모가 서로 같이 바뀝니다.</span><button class="mini primary" data-a="link">🔗 지금 연동하기</button></div>
       <div class="dw-body"></div>
       <div class="dw-foot small dim"><span class="dw-info"></span><span class="grow"></span>글자를 끌어 고르면 색 막대 · 컷 번호(C012) 줄을 누르면 ▶ 보기</div>
       <div class="dw-grip" title="끌어서 창 크기 바꾸기"></div>`;
@@ -131,8 +132,9 @@ export class DocsWindow {
     this.updLinkBtn();
   }
   private updLinkBtn() {
-    const b = this.win.querySelector<HTMLButtonElement>('[data-a="link"]')!;
+    const b = this.win.querySelector<HTMLButtonElement>('.dw-tools [data-a="link"]')!;
     const on = !!this.cur?.link;
+    this.win.querySelector<HTMLElement>('.dw-banner')!.hidden = on || !this.cur || this.cur.kind === 'note';
     b.classList.toggle('on', on);
     b.textContent = on ? '🔗 연동 중' : '🔗 컷과 연동';
     b.title = on ? '눌러서 연동 끄기 (문서만 따로 고치기)' : '켜면 이 문서와 컷 대사·메모가 서로 같이 바뀝니다';

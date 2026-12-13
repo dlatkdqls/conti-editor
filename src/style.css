@@ -468,3 +468,7 @@ body.narrow #side { max-width: 92vw; padding-left: 18px; }
 .ovgrip.gm { cursor: nesw-resize; }
 .ovgrip.gd { cursor: nesw-resize; }
 .ovgrip[hidden] { display: none; }
+#docsWin .dw-banner { display: flex; align-items: center; gap: 8px; margin: 0 8px 6px; padding: 6px 10px; border-radius: 8px; background: #e9783c26; border: 1px solid #e9783c88; font-size: 13px; }
+#docsWin .dw-banner[hidden] { display: none; }
+#docsWin .dw-banner span { flex: 1; }
+#docsWin .dw-tools [data-a="link"].on { border-color: #2fbf71; color: #2fbf71; }
