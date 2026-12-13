@@ -487,3 +487,12 @@ body.narrow #side { max-width: 92vw; padding-left: 18px; }
 .cstrip .cb.cur { border-color: #fff; box-shadow: 0 0 0 2px #4a9eff; }
 .cstrip .cb.sw { width: 26px !important; min-width: 26px !important; height: 26px !important; flex: none; box-sizing: border-box; }
 #docsWin .cstrip .cb { min-height: 26px !important; height: 26px !important; padding-top: 0 !important; padding-bottom: 0 !important; line-height: 22px; }
+
+/* 문서 탭 닫기 × · 닫은 문서 목록 · 삭제 버튼 구분 */
+#docsWin .dw-tab .dw-x { margin-left: 8px; padding: 0 5px; border-radius: 50%; opacity: .55; font-weight: bold; }
+#docsWin .dw-tab .dw-x:hover { opacity: 1; background: rgba(255,255,255,.15); }
+#docsWin .dw-shut { border-style: dashed; }
+#docsWin .dw-shutmenu { position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: #26262b; border: 1px solid #555; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.5); max-height: 50%; overflow: auto; }
+#docsWin .dw-shutmenu button { text-align: left; }
+#docsWin .dw-del { color: #ff7b7b; border-color: rgba(255,90,90,.45); }
+#docsWin .dw-tab .dw-x { font-size: 15px; padding: 2px 7px; margin-right: -4px; }

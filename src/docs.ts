@@ -46,7 +46,7 @@ export class DocsWindow {
         <button class="mini" data-a="export" title="이 문서를 .md 파일로">📤 내보내기</button>
         <button class="mini" data-a="copy" title="글 전체 복사 (채팅에 붙여 넣기)">📋 복사</button>
         <button class="mini" data-a="link" title="켜면 이 문서와 컷 대사·메모가 서로 같이 바뀝니다">🔗 컷과 연동</button>
-        <button class="mini" data-a="del" title="이 문서 지우기">🗑</button>
+        <button class="mini dw-del" data-a="del" title="이 문서 완전히 삭제 (되돌릴 수 없음) · 탭만 치우려면 탭의 ×">🗑 삭제</button>
         <span class="grow"></span>
         <button class="mini primary" data-a="jump" hidden></button>
       </div>
@@ -101,7 +101,7 @@ export class DocsWindow {
   open(kind?: TextDoc['kind']) {
     this.win.hidden = false;
     const ds = this.docs();
-    let d = (kind ? ds.find((x) => x.kind === kind) : null) || (this.cur && ds.includes(this.cur) ? this.cur : ds[0]) || null;
+    let d = (kind ? ds.find((x) => x.kind === kind && !x.closed) || ds.find((x) => x.kind === kind) : null) || (this.cur && ds.includes(this.cur) && !this.cur.closed ? this.cur : ds.find((x) => !x.closed)) || null;
     if (!d && kind) d = this.add(kind, false);
     this.select(d);
   }
@@ -112,7 +112,7 @@ export class DocsWindow {
   reload() {
     if (this.win.hidden) { this.cur = null; return; }
     const ds = this.docs();
-    this.select(this.cur && ds.includes(this.cur) ? this.cur : ds[0] || null);
+    this.select(this.cur && ds.includes(this.cur) && !this.cur.closed ? this.cur : ds.find((x) => !x.closed) || null);
   }
 
   /** 연동 문서를 지금 컷 대사·메모로 다시 그린다 (고치는 중이면 건너뜀) */
@@ -129,6 +129,7 @@ export class DocsWindow {
   }
 
   private select(d: TextDoc | null) {
+    if (d?.closed) d.closed = false;
     this.cur = d;
     if (d?.link && d.kind !== 'note') { const g = linkedText(this.host.project(), d.kind, headOf(d.text)); d.text = g.text; d.colors = g.colors; }
     this.field.disabled = !d;
@@ -154,10 +155,48 @@ export class DocsWindow {
     const ds = this.docs();
     this.tabs.textContent = '';
     for (const d of ds) {
+      if (d.closed) continue;
       const b = document.createElement('button');
       b.className = 'mini dw-tab' + (d === this.cur ? ' on' : '');
       b.textContent = `${KIND_LABEL[d.kind].split(' ')[0]} ${d.title || '(이름 없음)'}${d.link ? ' 🔗' : ''}`;
       b.addEventListener('click', () => this.select(d));
+      const x = document.createElement('span');
+      x.className = 'dw-x';
+      x.textContent = '×';
+      x.title = '탭 닫기 (문서는 그대로 남아요 · 📂 닫은 문서에서 다시 열기)';
+      x.addEventListener('click', (e) => {
+        e.stopPropagation();
+        d.closed = true;
+        this.host.changed();
+        if (this.cur === d) this.select(ds.find((y) => !y.closed) || null);
+        else this.renderTabs();
+      });
+      b.append(x);
+      this.tabs.append(b);
+    }
+    const shut = ds.filter((d) => d.closed);
+    if (shut.length) {
+      const b = document.createElement('button');
+      b.className = 'mini dw-shut';
+      b.textContent = `📂 닫은 문서 ${shut.length}`;
+      b.title = '닫아 둔 문서 다시 열기';
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        document.querySelector('.dw-shutmenu')?.remove();
+        const m = document.createElement('div');
+        m.className = 'dw-shutmenu';
+        for (const d of shut) {
+          const it = document.createElement('button');
+          it.className = 'mini';
+          it.textContent = `${KIND_LABEL[d.kind].split(' ')[0]} ${d.title || '(이름 없음)'}${d.link ? ' 🔗' : ''}  · ${d.text.length.toLocaleString()}자`;
+          it.addEventListener('click', () => { m.remove(); d.closed = false; this.host.changed(); this.select(d); });
+          m.append(it);
+        }
+        const r = b.getBoundingClientRect(), wr = this.win.getBoundingClientRect();
+        m.style.left = r.left - wr.left + 'px'; m.style.top = r.bottom - wr.top + 4 + 'px';
+        this.win.append(m);
+        setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }));
+      });
       this.tabs.append(b);
     }
     for (const k of ['script', 'lyrics', 'note'] as const) {
@@ -180,6 +219,8 @@ export class DocsWindow {
     const p = this.host.project();
     const base = KIND_LABEL[kind].split(' ')[1];
     const d: TextDoc = { id: uid(), kind, title: `${p.name.replace(/_STB$/, '')} ${base}`, text: '', colors: [] };
+    const same = this.docs().find((x) => x.kind === kind && x.link);
+    if (same && kind !== 'note' && ask && !confirm(`컷과 연동된 ${base} 「${same.title}」이(가) 이미 있어요.\n(확인 = 하나 더 만들기 · 취소 = 있는 것 열기)`)) return same;
     if (kind !== 'note' && (!ask || confirm(`컷 대사·메모와 연동되는 ${base}을(를) 만들까요?\n(확인 = 연동: 서로 같이 바뀜 · 취소 = 따로 쓰는 빈 문서)`))) {
       d.link = true;
       const g = linkedText(p, kind, `# ${d.title}  (🔗 컷과 연동 · ■ 줄은 컷 표시라 고쳐도 되돌아갑니다)`);
@@ -285,12 +326,12 @@ export class DocsWindow {
       this.updLinkBtn();
       this.host.changed();
     } else if (a === 'del') {
-      if (!confirm(`"${d.title}" 문서를 지울까요?`)) return;
+      if (!confirm(`"${d.title}" 문서를 완전히 삭제할까요?\n삭제하면 되돌릴 수 없어요.\n(탭만 치우려면 취소하고 탭의 × 를 누르세요)`)) return;
       const ds = this.docs();
       ds.splice(ds.indexOf(d), 1);
       logEvent({ where: `「${d.title}」`, note: `문서 지움 (${d.text.length}자)` });
       this.host.changed();
-      this.select(ds[0] || null);
+      this.select(ds.find((y) => !y.closed) || null);
     }
   }
 
@@ -403,6 +444,9 @@ function splitLyrics(text: string): { head: string; script: string; lyrics: stri
   const lv = /^#+/.exec(ls[i])![0].length;
   let j = ls.findIndex((l, k) => k > i && new RegExp(`^#{1,${lv}}\\s`).test(l));
   if (j < 0) j = ls.length;
+  // 문서 전체가 가사지면(맨 위 제목이 '가사') 나누지 않음: 대본 쪽이 빈 문서가 되던 문제
+  const rest = [...ls.slice(0, i), ...ls.slice(j)].filter((l) => l.trim() && !/^(#|-{3,}|\s*[-*]\s)/.test(l));
+  if (rest.length < 3) return null;
   return { head: ls[i].replace(/^#+\s*/, ''), lyrics: ls.slice(i, j).join('\n').trim() + '\n', script: [...ls.slice(0, i), ...ls.slice(j)].join('\n').trim() + '\n' };
 }
 

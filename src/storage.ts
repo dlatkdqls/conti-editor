@@ -144,7 +144,7 @@ export function deserialize(j: any, getBlob0: (key: string) => Blob | null): Pro
     log: Array.isArray(j.log) ? j.log.filter((e: any) => e && typeof e.t === 'string' && typeof e.where === 'string') : [],
     docs: (Array.isArray(j.docs) ? j.docs : []).filter((d: any) => d && typeof d.text === 'string').map((d: any) => ({
       id: String(d.id || Math.random().toString(36).slice(2)), kind: ['script', 'lyrics', 'note'].includes(d.kind) ? d.kind : 'note',
-      title: String(d.title || '문서'), text: d.text, colors: spansOk(d.colors), ...(d.link ? { link: true } : {}),
+      title: String(d.title || '문서'), text: d.text, colors: spansOk(d.colors), ...(d.link ? { link: true } : {}), ...(d.closed ? { closed: true } : {}),
     })),
     chars: (Array.isArray(j.chars) ? j.chars : []).map((x: any) => ({ ...x, blob: x.blob ? getBlob(x.blob) : null })).filter((x: any) => x.blob),
   };
