@@ -14,7 +14,7 @@ export interface OvlOpts {
   /** 글 바탕 진하기 (%) */
   bg: number;
 }
-const DEF: OvlOpts = { on: true, shot: true, dia: true, memo: true, diaSize: 100, memoSize: 100, shotSize: 100, diaLines: 3, memoLines: 5, memoW: 38, bg: 55 };
+const DEF: OvlOpts = { on: true, shot: true, dia: true, memo: true, diaSize: 100, memoSize: 100, shotSize: 100, diaLines: 0, memoLines: 0, memoW: 38, bg: 55 };
 
 export class TextOverlay {
   opts: OvlOpts;
@@ -104,11 +104,29 @@ export class TextOverlay {
     requestAnimationFrame(() => this.clampMark());
   }
 
-  /** 줄 수를 넘어 잘린 칸에 표시 */
+  /** 글이 많으면: 정한 칸(메모 = 그림 높이의 58%, 대사 = 34%) 안에 들도록 글씨를 줄이고, 그래도 넘치면 줄 끝을 … 로 */
   private clampMark() {
-    for (const f of [this.dia, this.memo]) {
+    const H = this.box.offsetHeight || this.cut?.h || 0;
+    for (const [f, lines, room] of [[this.dia, this.opts.diaLines, 0.34], [this.memo, this.opts.memoLines, 0.58]] as const) {
       const e = f.el;
-      e.classList.toggle('more', !f.focused() && e.scrollHeight > e.clientHeight + 2);
+      e.style.setProperty('--fit', '1');
+      e.style.webkitLineClamp = '';
+      e.classList.remove('more');
+      if (e.hidden || f.focused() || !H) continue;
+      if (lines) e.style.webkitLineClamp = String(lines);
+      const maxH = H * room;
+      let fit = 1;
+      for (let i = 0; i < 6 && e.offsetHeight > maxH && fit > 0.55; i++) {
+        fit = Math.max(0.55, fit * Math.max(0.6, Math.sqrt(maxH / e.offsetHeight)));
+        e.style.setProperty('--fit', String(fit));
+      }
+      if (e.offsetHeight > maxH) {
+        const cs = getComputedStyle(e);
+        const lh = parseFloat(cs.lineHeight) || 20, pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+        const n = Math.max(1, Math.floor((maxH - pad) / lh));
+        e.style.webkitLineClamp = String(lines ? Math.min(lines, n) : n);
+      }
+      e.classList.toggle('more', e.scrollHeight > e.clientHeight + 2);
     }
   }
 
@@ -124,7 +142,7 @@ export class TextOverlay {
     this.box.style.transform = `matrix(${co},${si},${-si},${co},${m.ox + vr.left - wr.left},${m.oy + vr.top - wr.top})`;
     // 너무 작게 줄였을 때는 글씨가 안 읽히니 화면 기준 최소 크기
     const k = Math.max(1, 3 / Math.max(0.001, (Math.min(c.w, c.h * 16 / 9) / 100) * m.scale));
-    this.box.style.setProperty('--min', String(k));
+    if (String(k) !== this.box.style.getPropertyValue('--min')) { this.box.style.setProperty('--min', String(k)); requestAnimationFrame(() => this.clampMark()); }
   }
 
   /** 대사(또는 메모) 칸으로 바로 들어가 고치기 */
@@ -201,9 +219,9 @@ export class TextOverlay {
       `<label class="ovr" title="${hint}"><span>${label}</span><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${o[k]}"/><b data-v="${k}"></b>${unit}</label>`;
     pop.innerHTML = `<div class="row wrap">${chk('shot', '샷 번호 (왼쪽 위)')}${chk('memo', '메모 (오른쪽 위)')}${chk('dia', '대사 (아래 가운데)')}</div>`
       + rng('diaSize', '대사 크기', 40, 250, 5, '%')
-      + rng('diaLines', '대사 줄 수', 0, 12, 1, '줄', '이보다 길면 잘라서 보여 줍니다 (0 = 다 보이기). 누르면 전부 보며 고칩니다')
+      + rng('diaLines', '대사 줄 수', 0, 12, 1, '줄', '이보다 길면 … 로 줄입니다 (다 = 칸에 맞게 글씨를 줄여 최대한 보이기). 누르면 전부 보며 고칩니다')
       + rng('memoSize', '메모 크기', 40, 250, 5, '%')
-      + rng('memoLines', '메모 줄 수', 0, 20, 1, '줄', '이보다 길면 잘라서 보여 줍니다 (0 = 다 보이기)')
+      + rng('memoLines', '메모 줄 수', 0, 20, 1, '줄', '이보다 길면 … 로 줄입니다 (다 = 칸에 맞게 글씨를 줄여 최대한 보이기)')
       + rng('memoW', '메모 폭', 20, 70, 1, '%', '그림 폭에 대한 비율')
       + rng('shotSize', '샷 번호 크기', 40, 250, 5, '%')
       + rng('bg', '글 바탕', 0, 95, 5, '%', '글 뒤 어두운 바탕 진하기 (0 = 없음)')
